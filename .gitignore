@@ -1,0 +1,4 @@
+build*/
+out/
+testout/
+.DS_Store

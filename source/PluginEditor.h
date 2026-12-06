@@ -1,0 +1,183 @@
+#pragma once
+#include "PluginProcessor.h"
+
+namespace pal {
+const juce::Colour bg { 0xff0f1013 }, panel { 0xff17191e }, panelHi { 0xff1d2026 }, border { 0xff2a2e36 },
+    text { 0xffe9e6e1 }, dim { 0xff8b909a }, accent { 0xffff7a2f }, track { 0xff2b2f37 };
+inline juce::Colour lane(int i)
+{
+    static const juce::Colour c[] = { juce::Colour(0xffffb03a), juce::Colour(0xff3fd5c5), juce::Colour(0xffff5a5a), juce::Colour(0xff9b86ff) };
+    return c[i];
+}
+inline juce::Font font(float h, bool bold = false) { return juce::Font(juce::FontOptions(h, bold ? juce::Font::bold : juce::Font::plain)); }
+}
+
+class TFLook : public juce::LookAndFeel_V4
+{
+public:
+    TFLook();
+    void drawRotarySlider(juce::Graphics&, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override;
+    void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool highlighted, bool down) override;
+    void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool highlighted, bool down) override;
+    void drawComboBox(juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
+    juce::Font getComboBoxFont(juce::ComboBox&) override { return pal::font(14.0f); }
+    juce::Font getPopupMenuFont() override { return pal::font(15.0f); }
+    juce::Font getTextButtonFont(juce::TextButton&, int) override { return pal::font(13.5f, true); }
+    juce::Font getLabelFont(juce::Label& l) override { return l.getFont(); }
+};
+
+class Knob : public juce::Component
+{
+public:
+    Knob(juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& label, bool bipolar = false);
+    void resized() override;
+    juce::Slider slider;
+    juce::Label name;
+private:
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
+};
+
+class ChoiceBox : public juce::Component
+{
+public:
+    ChoiceBox(juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& label);
+    void resized() override;
+    juce::ComboBox box;
+    juce::Label name;
+private:
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> att;
+};
+
+class Toggle : public juce::Component
+{
+public:
+    Toggle(juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& label);
+    void resized() override { button.setBounds(getLocalBounds().reduced(2, 4)); }
+    juce::ToggleButton button;
+private:
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> att;
+};
+
+// A titled group of controls laid out left-to-right.
+class Panel : public juce::Component
+{
+public:
+    explicit Panel(juce::String t) : title(std::move(t)) {}
+    void add(juce::Component& c, int width) { items.push_back({ &c, width }); addAndMakeVisible(c); }
+    void addColumn(std::vector<juce::Component*> stack, int width) { columns.push_back({ (int)items.size(), stack, width }); for (auto* c : stack) addAndMakeVisible(c); items.push_back({ nullptr, width }); }
+    int preferredWidth() const { int w = 24; for (auto& i : items) w += i.second; return w; }
+    void paint(juce::Graphics&) override;
+    void resized() override;
+private:
+    struct Column { int slot; std::vector<juce::Component*> stack; int width; };
+    juce::String title;
+    std::vector<std::pair<juce::Component*, int>> items;
+    std::vector<Column> columns;
+};
+
+class LaneEditor : public juce::Component
+{
+public:
+    explicit LaneEditor(TailformProcessor& p);
+    void syncFromProcessor();
+    void tick();
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseMove(const juce::MouseEvent&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override { hoverPt = hoverHandle = -1; repaint(); }
+
+private:
+    float norm(int laneIdx, float v) const;
+    float denorm(int laneIdx, float n) const;
+    float toX(float t) const { return graph.getX() + t / viewLen * graph.getWidth(); }
+    float fromX(float x) const { return (x - graph.getX()) / graph.getWidth() * viewLen; }
+    float toY(int li, float v) const { return graph.getBottom() - norm(li, v) * graph.getHeight(); }
+    float fromY(int li, float y) const { return denorm(li, (graph.getBottom() - y) / graph.getHeight()); }
+    juce::Point<float> handlePos(int i) const;
+    int hitPoint(juce::Point<float> p) const;
+    int hitHandle(juce::Point<float> p) const;
+    tf::Lane& lane() { return lanes[(size_t)cur]; }
+    void commit();
+    void selectLane(int i);
+    void updateLoopButton();
+
+    TailformProcessor& proc;
+    LaneSet lanes;
+    int cur = tf::LaneMorph;
+    float viewLen = 4.0f;
+    juce::TextButton tabs[tf::NumLanes];
+    juce::ToggleButton loopBtn { "LOOP" };
+    juce::TextButton clearBtn { "FLAT" };
+    juce::ComboBox viewBox;
+    juce::Label hint;
+    juce::Rectangle<float> graph;
+
+    enum class Drag { None, Point, Curve } drag = Drag::None;
+    int dragIdx = -1; float dragStartY = 0, dragStartCurve = 0;
+    int hoverPt = -1, hoverHandle = -1;
+    float lastPlay = -2.0f;
+};
+
+class WaveView : public juce::Component
+{
+public:
+    explicit WaveView(TailformProcessor& p);
+    void tick();
+    void paint(juce::Graphics&) override;
+    void resized() override;
+private:
+    float currentMorph() const;
+    TailformProcessor& proc;
+    juce::ComboBox tableBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> att;
+    juce::Rectangle<float> area;
+    float shownMorph = -1; int shownTable = -1;
+};
+
+class PresetBar : public juce::Component
+{
+public:
+    explicit PresetBar(TailformProcessor& p);
+    void refresh();
+    void paint(juce::Graphics&) override;
+    void resized() override;
+private:
+    void step(int d);
+    void showMenu();
+    void saveAs();
+    TailformProcessor& proc;
+    juce::TextButton prev { "<" }, next { ">" }, nameBtn, saveBtn { "SAVE" }, initBtn { "INIT" };
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+class TailformEditor : public juce::AudioProcessorEditor, private juce::Timer
+{
+public:
+    explicit TailformEditor(TailformProcessor&);
+    ~TailformEditor() override;
+    void paint(juce::Graphics&) override;
+    void resized() override;
+
+    static constexpr int W = 1240, H = 812;
+
+private:
+    void timerCallback() override;
+    Knob& knob(const juce::String& id, const juce::String& label, bool bipolar = false);
+
+    TailformProcessor& proc;
+    TFLook look;
+    juce::Component content;
+    PresetBar presetBar;
+    LaneEditor laneEditor;
+    WaveView waveView;
+    std::vector<std::unique_ptr<Knob>> knobs;
+    std::vector<std::unique_ptr<ChoiceBox>> choices;
+    std::vector<std::unique_ptr<Toggle>> toggles;
+    std::vector<std::unique_ptr<Panel>> panels;
+    std::vector<Panel*> row1, row2;
+    int seenVersion = -1;
+};
