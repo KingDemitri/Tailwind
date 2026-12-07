@@ -58,10 +58,14 @@ jobs:
         run: |
           Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
           Expand-Archive pv.zip -DestinationPath pv -Force
+          # pluginval is a GUI-subsystem exe: PowerShell's & does not wait for it, so use Start-Process -Wait
           foreach ($seed in 1, 42, 9001) {
             Write-Host "=== seed $seed"
-            & .\pv\pluginval.exe --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 900000 --output-dir pv_logs --validate "build\Tailform_artefacts\Release\VST3\Tailform.vst3"
-            if ($LASTEXITCODE -ne 0) { Write-Host ("pluginval exit code: {0} (0x{0:X8})" -f $LASTEXITCODE); exit 1 }
+            $p = Start-Process -FilePath ".\pv\pluginval.exe" -NoNewWindow -Wait -PassThru -ArgumentList @(
+              "--strictness-level", "10", "--validate-in-process", "--random-seed", "$seed", "--timeout-ms", "900000",
+              "--output-dir", "pv_logs", "--validate", "build\Tailform_artefacts\Release\VST3\Tailform.vst3")
+            Write-Host ("pluginval exit code: {0}" -f $p.ExitCode)
+            if ($p.ExitCode -ne 0) { exit 1 }
           }
       - name: "pluginval under the debugger (seed 1): print the stack where it dies"
         if: failure()

@@ -112,7 +112,12 @@ public:
                 v += polyBlep(phase, dt); v -= polyBlep(std::fmod(phase + 0.5, 1.0), dt);
                 l = r = v; break;
             }
-            case TexSource::Noise:  l = noise(); r = noise(); break;
+            case TexSource::Noise: { // gently darkened: flat-to-24k hiss has no business under a bass
+                const float c = 1.0f - std::exp(-2.0f * (float)M_PI * 9000.0f / sr);
+                nl1 += (noise() - nl1) * c; nl2 += (nl1 - nl2) * c;
+                nr1 += (noise() - nr1) * c; nr2 += (nr1 - nr2) * c;
+                l = nl2 * 1.6f; r = nr2 * 1.6f; break;
+            }
             case TexSource::Wavetable: {
                 const auto& bank = TableBank::get();
                 const WaveTable* c = customTable.load(std::memory_order_acquire);
@@ -238,6 +243,7 @@ private:
     float sr = 48000;
     double phase = 0, ringPhase = 0, shiftPhase = 0, spawnAcc = 1.0;
     float hitT = 0, holdL = 0, holdR = 0; int holdCount = 0, resoCount = 0;
+    float nl1 = 0, nl2 = 0, nr1 = 0, nr2 = 0;
     uint32_t rng = 0x12345678u;
     std::array<Hilbert, 2> hil;
     std::array<SVF, 4> resL, resR;
