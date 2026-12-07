@@ -7,33 +7,14 @@
 #pragma once
 #include "Wavetable.h"
 #include "Lane.h"
+#include "SVF.h"
+#include "Texture.h"
+#include "Fx.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
 
 namespace tf {
-
-struct SVF // Cytomic/Simper ZDF state-variable filter
-{
-    float ic1 = 0, ic2 = 0, g = 0, k = 1, a1 = 0, a2 = 0, a3 = 0;
-    void set(float fc, float Q, float sr)
-    {
-        fc = std::clamp(fc, 10.0f, 0.45f * sr);
-        g = std::tan((float)M_PI * fc / sr);
-        k = 1.0f / std::max(Q, 0.05f);
-        a1 = 1.0f / (1.0f + g * (g + k)); a2 = g * a1; a3 = g * a2;
-    }
-    void copyCoefsFrom(const SVF& o) { g = o.g; k = o.k; a1 = o.a1; a2 = o.a2; a3 = o.a3; }
-    void tick(float v0, float& lp, float& bp, float& hp)
-    {
-        const float v3 = v0 - ic2;
-        const float v1 = a1 * ic1 + a2 * v3;
-        const float v2 = ic2 + a2 * ic1 + a3 * v3;
-        ic1 = 2 * v1 - ic1; ic2 = 2 * v2 - ic2;
-        lp = v2; bp = v1; hp = v0 - k * v1 - v2;
-    }
-    void reset() { ic1 = ic2 = 0; }
-};
 
 struct Comb
 {
@@ -45,7 +26,9 @@ struct Comb
         const int n = (int)buf.size();
         delay = std::clamp(delay, 1.0f, (float)(n - 2));
         float rp = (float)w - delay; if (rp < 0) rp += (float)n;
-        const int i0 = (int)rp; const int i1 = (i0 + 1) % n; const float fr = rp - (float)i0;
+        int i0 = (int)rp; const float fr = rp - (float)i0;
+        if (i0 >= n) i0 -= n;            // rp can round up to exactly n: never read past the end of the buffer
+        const int i1 = (i0 + 1) % n;
         const float d = buf[(size_t)i0] + fr * (buf[(size_t)i1] - buf[(size_t)i0]);
         const float y = x + fb * d;
         buf[(size_t)w] = std::tanh(y); // soft-limit the feedback path
@@ -81,8 +64,9 @@ struct Crossover
     void reset() { for (auto& f : lp) f.reset(); for (auto& f : hp) f.reset(); }
 };
 
-enum class FilterMode { Off = 0, Peak, Comb, PeakComb };
+enum class FilterMode { Off = 0, Peak, Comb, PeakComb, LowPass12, LowPass24, HighPass, BandPass, Notch };
 enum class SceneNoteMode { Off = 0, Velocity, RoundRobin, Random };
+enum class AnalogSat { Off = 0, Tape, Transformer };
 
 enum LaneId { LaneDrift = 0, LaneMorph, LaneDrive, LaneFilter, LaneScene, NumLanes };
 
@@ -92,6 +76,8 @@ enum LaneId { LaneDrift = 0, LaneMorph, LaneDrive, LaneFilter, LaneScene, NumLan
 enum SceneField {
     SF_Table = 0, SF_ToneLevel, SF_MorphOffset, SF_ToneLowCut, SF_Unison, SF_Detune, SF_Width,
     SF_Bite, SF_DriveAmount, SF_FilterMode, SF_FilterOffset, SF_FilterQ, SF_FilterGain, SF_CombFb,
+    SF_TexLevel, SF_TexSemi, SF_TexMorph, SF_TexShift, SF_TexRing, SF_TexRingRatio, SF_TexResoMix, SF_TexResoDecay,
+    SF_TexFold, SF_TexCrush, SF_TexChop, SF_TexFxSend,
     SF_Count
 };
 enum class Interp { Linear, Log, Nearest };
@@ -103,6 +89,9 @@ inline const SceneFieldInfo& sceneFieldInfo(int f)
         { "toneLowCut", Interp::Log }, { "unison", Interp::Nearest }, { "detune", Interp::Linear }, { "width", Interp::Linear },
         { "bite", Interp::Linear }, { "driveAmount", Interp::Linear }, { "filterMode", Interp::Nearest },
         { "filterOffset", Interp::Linear }, { "filterQ", Interp::Log }, { "filterGain", Interp::Linear }, { "combFb", Interp::Linear },
+        { "texLevel", Interp::Linear }, { "texSemi", Interp::Linear }, { "texMorph", Interp::Linear }, { "texShift", Interp::Linear },
+        { "texRing", Interp::Linear }, { "texRingRatio", Interp::Log }, { "texResoMix", Interp::Linear }, { "texResoDecay", Interp::Linear },
+        { "texFold", Interp::Linear }, { "texCrush", Interp::Linear }, { "texChop", Interp::Linear }, { "texFxSend", Interp::Linear },
     };
     return info[f];
 }
@@ -174,6 +163,16 @@ struct Params
     float sceneMacro = 0.0f, sceneGlide = 0.04f;
     bool  levelMatch = true;
 
+    // texture layer (the industrial top layer)
+    TextureParams tex;
+
+    // FX page: phaser / chorus / space on body + texture, EQ on everything
+    FxParams fx;
+
+    // analog: per-note drift, and saturation on the body + texture (never the sub)
+    float analogDrift = 0.0f;
+    AnalogSat analogSat = AnalogSat::Off; float analogAmount = 0.5f;
+
     // crossover: grit + motion filter only above this (0 = whole band)
     float splitHz = 0.0f;
 
@@ -201,7 +200,18 @@ inline ScenePatch patchFromParams(const Params& p)
     s[SF_ToneLowCut] = p.toneLowCut; s[SF_Unison] = (float)p.unison; s[SF_Detune] = p.detuneCents; s[SF_Width] = p.width;
     s[SF_Bite] = p.bite; s[SF_DriveAmount] = p.driveAmount; s[SF_FilterMode] = (float)(int)p.filterMode;
     s[SF_FilterOffset] = p.filterOffsetOct; s[SF_FilterQ] = p.filterQ; s[SF_FilterGain] = p.filterGain; s[SF_CombFb] = p.combFb;
+    const auto& t = p.tex;
+    s[SF_TexLevel] = t.level; s[SF_TexSemi] = t.semi; s[SF_TexMorph] = t.morph; s[SF_TexShift] = t.shiftHz;
+    s[SF_TexRing] = t.ring; s[SF_TexRingRatio] = t.ringRatio; s[SF_TexResoMix] = t.resoMix; s[SF_TexResoDecay] = t.resoDecay;
+    s[SF_TexFold] = t.fold; s[SF_TexCrush] = t.crush; s[SF_TexChop] = t.chop; s[SF_TexFxSend] = t.fxSend;
     return s;
+}
+
+inline void applyTexFields(const ScenePatch& s, TextureParams& t)
+{
+    t.level = s[SF_TexLevel]; t.semi = s[SF_TexSemi]; t.morph = s[SF_TexMorph]; t.shiftHz = s[SF_TexShift];
+    t.ring = s[SF_TexRing]; t.ringRatio = s[SF_TexRingRatio]; t.resoMix = s[SF_TexResoMix]; t.resoDecay = s[SF_TexResoDecay];
+    t.fold = s[SF_TexFold]; t.crush = s[SF_TexCrush]; t.chop = s[SF_TexChop]; t.fxSend = s[SF_TexFxSend];
 }
 
 inline void applyPatch(const ScenePatch& s, Params& p)
@@ -210,6 +220,7 @@ inline void applyPatch(const ScenePatch& s, Params& p)
     p.toneLowCut = s[SF_ToneLowCut]; p.unison = (int)std::lround(s[SF_Unison]); p.detuneCents = s[SF_Detune]; p.width = s[SF_Width];
     p.bite = s[SF_Bite]; p.driveAmount = s[SF_DriveAmount]; p.filterMode = (FilterMode)(int)std::lround(s[SF_FilterMode]);
     p.filterOffsetOct = s[SF_FilterOffset]; p.filterQ = s[SF_FilterQ]; p.filterGain = s[SF_FilterGain]; p.combFb = s[SF_CombFb];
+    applyTexFields(s, p.tex);
 }
 
 class Engine
@@ -242,6 +253,8 @@ public:
         sr = sampleRate;
         for (auto& c : comb) c.init((int)(sr / 15.0f) + 4);
         for (auto& d : dcb) d.set(sr);
+        texture.prepare(sr);
+        fxUnit.prepare(sr);
         reset();
     }
 
@@ -250,11 +263,16 @@ public:
         active = false; env = 0; held.clear();
         for (auto& f : hpf) f.reset();
         for (auto& f : pk) f.reset();
+        for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
         for (auto& d : dcb) d.reset();
         for (auto& x : split) x.reset();
         sideHp.reset();
+        texture.reset();
+        fxUnit.reset();
     }
+
+    Texture texture; // public so the plugin can hand it samples / the custom table
 
     void setPitchBend(float norm) { bend = std::clamp(norm, -1.0f, 1.0f); }   // -1..1
     void setModWheel(float v)     { modWheel = std::clamp(v, 0.0f, 1.0f); }
@@ -268,6 +286,7 @@ public:
         const float v = 1.0f - p.velSens * (1.0f - std::clamp(velocity, 0.0f, 1.0f));
         if (wasHeld && p.legato && active) {
             if (p.punchOnLegato) tPunch = 0;
+            texture.noteStart(false); // texture hits retrigger on every note, slides included
             return; // glide, no retrigger (the scene still moves on, morphing into the next sound)
         }
         trigger(v);
@@ -314,7 +333,7 @@ public:
         float lastMorph = uiMorph.load(std::memory_order_relaxed);
 
         for (int s = 0; s < n; ++s) {
-            float outL = 0, outR = 0;
+            float outL = 0, outR = 0, topL = 0, topR = 0; // top = body + texture part that the FX may process
             freeT += inv; ++transportSamples;
             if (active) {
                 switch (stage) {
@@ -345,11 +364,18 @@ public:
                     tableB = &tableFor((int)std::lround(work[(size_t)si1][SF_Table]));
                     curUnison = std::clamp((int)std::lround(sp[SF_Unison]), 1, 7);
                     if (phaseResetPending) { resetUnisonPhases(); phaseResetPending = false; } // needs this note's voice count
+                    texNow = p.tex; applyTexFields(sp, texNow);
                 }
 
                 cur += (target - cur) * glideC;
+                float analogCents = 0.0f;
+                if (p.analogDrift > 0.0f) { // a slow random wander on top of this note's own offset
+                    if (--wanderCount <= 0) { wanderCount = (int)(sr * 0.05f); wanderTarget = randBipolar(); }
+                    wander += (wanderTarget - wander) * (inv / 0.35f);
+                    analogCents = p.analogDrift * (noteDriftCents + 4.0f * wander);
+                }
                 const float pitch = cur + p.punchSemis * std::exp(-tPunch / std::max(p.punchTime, 1e-4f))
-                                  + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange;
+                                  + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange + analogCents * 0.01f;
                 const float f0 = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);
 
                 // ---- sub
@@ -359,7 +385,8 @@ public:
                 if (p.subDrive > 0) { const float g = 1 + p.subDrive * 4; sub = std::tanh(g * sub) / std::tanh(g); }
 
                 // ---- body (unison; centre voice phase-locked to sub; crossfades tables between scenes)
-                const float morph = std::clamp(p.morph.eval(laneTime(LaneMorph, speed)) + sp[SF_MorphOffset] + modWheel * 0.5f, 0.0f, 1.0f);
+                const float morphLane = p.morph.eval(laneTime(LaneMorph, speed));
+                const float morph = std::clamp(morphLane + sp[SF_MorphOffset] + modWheel * 0.5f, 0.0f, 1.0f);
                 lastMorph = morph;
                 const float detune = sp[SF_Detune], width = sp[SF_Width];
                 const float mip = WaveTable::mipFor(f0 * std::exp2(detune / 1200.0f), sr);
@@ -389,8 +416,24 @@ public:
                     hpf[1].tick(tr, lp, bp, hp); tr = hp;
                 }
 
-                // ---- [texture layer joins here]
-                // ---- [analog saturation here]
+                // ---- level: the body is scaled by its level at the very end (that keeps grit independent of it).
+                //      A = that end gain, floored so a texture can still play with the body turned right down.
+                const float toneAmt = sp[SF_ToneLevel] * sceneLevel;
+                const float A = std::max(toneAmt, 0.05f);
+                if (toneAmt < A) { const float bs = toneAmt / A; tl *= bs; tr *= bs; }
+
+                // ---- texture layer: part through grit + motion filter (send), the rest joins after them
+                float texDryL = 0, texDryR = 0;
+                if (p.tex.source != TexSource::Off) {
+                    const double beats = hostPlaying ? blockPpq + (double)transportSamples * bpm / (60.0 * sr) : freeT * bpm / 60.0;
+                    float xl, xr;
+                    texture.tick(texNow, pitch, morphLane, beats, xl, xr);
+                    const float k = sceneLevel / A, send = std::clamp(texNow.fxSend, 0.0f, 1.0f);
+                    tl += xl * send * k; tr += xr * send * k;
+                    texDryL = xl * (1 - send) * k; texDryR = xr * (1 - send) * k;
+                }
+                // ---- analog saturation (body + texture; the sub is never touched)
+                if (p.analogSat != AnalogSat::Off && p.analogAmount > 0.0f) saturate(tl, tr);
 
                 // ---- crossover: below the split stays clean
                 float lowL = 0, lowR = 0;
@@ -405,7 +448,10 @@ public:
 
                 // ---- motion filter
                 const auto fmode = (FilterMode)(int)std::lround(sp[SF_FilterMode]);
-                const float fhz = std::clamp(p.filterHz.eval(laneTime(LaneFilter, speed)) * std::exp2(sp[SF_FilterOffset]), 20.0f, 0.45f * sr);
+                float fhz = p.filterHz.eval(laneTime(LaneFilter, speed)) * std::exp2(sp[SF_FilterOffset]);
+                if (p.analogDrift > 0.0f) fhz *= 1.0f + 0.12f * p.analogDrift * noteFilterVar;
+                fhz = std::clamp(fhz, 20.0f, 0.45f * sr);
+                lastFilterHz = fhz;
                 if (fmode == FilterMode::Peak || fmode == FilterMode::PeakComb) {
                     const float fg = sp[SF_FilterGain];
                     if ((s & 7) == 0) { pk[0].set(fhz, sp[SF_FilterQ], sr); pk[1].copyCoefsFrom(pk[0]); }
@@ -414,6 +460,26 @@ public:
                     const float pn = 1.0f / (1.0f + 0.3f * fg);
                     tl *= pn; tr *= pn;
                 }
+                if (fmode == FilterMode::LowPass12 || fmode == FilterMode::LowPass24 || fmode == FilterMode::HighPass
+                    || fmode == FilterMode::BandPass || fmode == FilterMode::Notch) {
+                    const float q = sp[SF_FilterQ];
+                    if ((s & 7) == 0) {
+                        pk[0].set(fhz, fmode == FilterMode::LowPass24 ? 0.5412f : q, sr); pk[1].copyCoefsFrom(pk[0]);
+                        pk2[0].set(fhz, q, sr); pk2[1].copyCoefsFrom(pk2[0]);
+                    }
+                    for (int c = 0; c < 2; ++c) {
+                        float& x = c == 0 ? tl : tr;
+                        pk[(size_t)c].tick(x, lp, bp, hp);
+                        switch (fmode) {
+                            case FilterMode::LowPass12: x = lp; break;
+                            case FilterMode::LowPass24: { float l2, b2, h2; pk2[(size_t)c].tick(lp, l2, b2, h2); x = l2; break; }
+                            case FilterMode::HighPass:  x = hp; break;
+                            case FilterMode::BandPass:  x = pk[(size_t)c].k * bp; break;
+                            case FilterMode::Notch:     x = x - pk[(size_t)c].k * bp; break;
+                            case FilterMode::Off: case FilterMode::Peak: case FilterMode::Comb: case FilterMode::PeakComb: break;
+                        }
+                    }
+                }
                 if (fmode == FilterMode::Comb || fmode == FilterMode::PeakComb) {
                     const float fb = sp[SF_CombFb];
                     const float d = sr / std::max(fhz, 20.0f);
@@ -421,7 +487,7 @@ public:
                     tl = comb[0].tick(tl, d, fb) * cn;
                     tr = comb[1].tick(tr, d * 1.003f, fb) * cn; // tiny L/R offset = width
                 }
-                tl += lowL; tr += lowR;
+                // tl/tr now hold the processed upper part; lowL/R is the clean part under the split
 
                 // ---- click
                 float clk = 0;
@@ -433,11 +499,16 @@ public:
                 }
 
                 const float a = env * vel;
-                const float toneAmt = sp[SF_ToneLevel] * sceneLevel;
-                outL = a * (sub * p.subLevel + tl * toneAmt) + clk;
-                outR = a * (sub * p.subLevel + tr * toneAmt) + clk;
+                outL = a * (sub * p.subLevel + lowL * A) + clk;
+                outR = a * (sub * p.subLevel + lowR * A) + clk;
+                topL = a * A * (tl + texDryL); topR = a * A * (tr + texDryR);
                 t += inv; tPunch += inv;
             }
+            // FX on the top part only (runs while idle too, so tails ring out), then EQ on the sum
+            const double beatsNow = hostPlaying ? blockPpq + (double)transportSamples * bpm / (60.0 * sr) : freeT * bpm / 60.0;
+            fxUnit.processTop(p.fx, topL, topR, beatsNow, lastFilterHz);
+            outL += topL; outR += topR;
+            fxUnit.processEq(p.fx, outL, outR);
             if (p.monoBelow > 0) {
                 const float mid = 0.5f * (outL + outR), side = 0.5f * (outL - outR);
                 float lp2, bp2, hp2;
@@ -474,8 +545,30 @@ private:
     // centre unison voice starts in phase with the sub; the others are spread so they don't stack
     void resetUnisonPhases()
     {
-        for (int u = 0; u < 7; ++u)
+        for (int u = 0; u < 7; ++u) {
             uPhase[(size_t)u] = (curUnison % 2 == 1 && u == curUnison / 2) ? 0.0 : std::fmod(0.618034 * (u + 1), 1.0);
+            if (p.analogDrift > 0.0f) { uPhase[(size_t)u] += 0.5 * p.analogDrift * (double)randBipolar(); uPhase[(size_t)u] -= std::floor(uPhase[(size_t)u]); }
+        }
+    }
+
+    float randBipolar() { rng = rng * 1664525u + 1013904223u; return (float)(rng >> 8) * (2.0f / 16777216.0f) - 1.0f; }
+
+    void saturate(float& l, float& r)
+    {
+        const float amt = std::clamp(p.analogAmount, 0.0f, 1.0f);
+        if (p.analogSat == AnalogSat::Tape) { // soft, slightly asymmetric, loses a little top end
+            const float k = 1.0f + 4.0f * amt, b = 0.08f * amt, norm = 1.0f / std::tanh(k);
+            l = (std::tanh(k * l + b) - std::tanh(b)) * norm;
+            r = (std::tanh(k * r + b) - std::tanh(b)) * norm;
+            const float c = 1.0f - std::exp(-2.0f * (float)M_PI * (16000.0f - 9000.0f * amt) / sr);
+            tapeL += (l - tapeL) * c; tapeR += (r - tapeR) * c; l = tapeL; r = tapeR;
+        } else { // transformer: the low-mids saturate harder, thickening the body
+            const float c = 1.0f - std::exp(-2.0f * (float)M_PI * 220.0f / sr);
+            xfL += (l - xfL) * c; xfR += (r - xfR) * c;
+            const float k = 1.0f + 5.0f * amt, norm = 1.0f / std::tanh(k);
+            l = (l - xfL) + std::tanh(k * xfL + 0.1f * amt) * norm - std::tanh(0.1f * amt) * norm;
+            r = (r - xfR) + std::tanh(k * xfR + 0.1f * amt) * norm - std::tanh(0.1f * amt) * norm;
+        }
     }
 
     void pickNoteScene(float velocity)
@@ -508,10 +601,13 @@ private:
             phaseResetPending = true; // done right after the scene (and so the voice count) for this note is known
             for (auto& f : hpf) f.reset();
             for (auto& f : pk) f.reset();
+            for (auto& f : pk2) f.reset();
             for (auto& x : split) x.reset();
             env = 0;
             snapScene = true; // a note from silence starts on its scene; no morph sweep in from the last one
         } else if (p.glideTime <= 0) cur = target;
+        texture.noteStart(silent);
+        if (p.analogDrift > 0.0f) { noteDriftCents = 8.0f * randBipolar(); noteFilterVar = randBipolar(); }
         t = 0; tPunch = 0; stage = Stage::Attack; active = true;
     }
 
@@ -520,7 +616,7 @@ private:
     float env = 0, vel = 1, t = 0, tPunch = 0, cur = 36, target = 36, bend = 0, modWheel = 0;
     double bpm = 120.0, blockPpq = 0.0, freeT = 0.0; bool hostPlaying = false; int64_t transportSamples = 0;
     double subPhase = 0; std::array<double, 7> uPhase {};
-    std::array<SVF, 2> hpf, pk; std::array<Comb, 2> comb; std::array<DCBlock, 2> dcb; std::array<Crossover, 2> split; SVF sideHp;
+    std::array<SVF, 2> hpf, pk, pk2; std::array<Comb, 2> comb; std::array<DCBlock, 2> dcb; std::array<Crossover, 2> split; SVF sideHp;
     float splitHz = -1.0f;
     std::vector<int> held;
     uint32_t rng = 12345;
@@ -531,17 +627,30 @@ private:
     float scenePos = 0, sw = 0, sceneLevel = 1, noteSceneOffset = 0;
     int si0 = 0, si1 = 0, curUnison = 3, rrIndex = 0, lastRandom = -1;
     bool snapScene = true, phaseResetPending = false;
+    TextureParams texNow {};
+    Fx fxUnit; float lastFilterHz = 400.0f;
+    // analog state
+    float noteDriftCents = 0, noteFilterVar = 0, wander = 0, wanderTarget = 0; int wanderCount = 0;
+    float tapeL = 0, tapeR = 0, xfL = 0, xfR = 0;
     const WaveTable* tableA = nullptr; const WaveTable* tableB = nullptr;
 };
 
 // RMS of the body alone for one scene, rendered through the real engine (for scene level matching)
-inline float measureSceneLevel(const Params& base, const ScenePatch& scene, float sr = 48000.0f)
+// assets the measuring engine needs to sound like the real one (imported table, texture sample)
+struct EngineAssets { const WaveTable* customTable = nullptr; const TexSample* texSample = nullptr; };
+inline void giveAssets(Engine& e, const EngineAssets& a)
 {
-    Engine e;
+    e.customTable.store(a.customTable); e.texture.customTable.store(a.customTable); e.texture.sample.store(a.texSample);
+}
+
+inline float measureSceneLevel(const Params& base, const ScenePatch& scene, float sr = 48000.0f, const EngineAssets& assets = {})
+{
+    Engine e; giveAssets(e, assets);
     e.p = base;
     applyPatch(scene, e.p);
     e.p.sceneCount = 1; e.p.subLevel = 0; e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.outGain = 1;
     e.p.attack = 0.001f; e.p.sustain = 1; e.p.decay = 1;
+    e.p.fx.spaceMix = 0; e.p.fx.chorusMix = 0; e.p.fx.phaserMode = PhaserMode::Off;
     e.prepare(sr);
     e.setTransport(120.0, false, 0.0);
     e.noteOn(36, 1.0f);
@@ -557,14 +666,33 @@ inline float measureSceneLevel(const Params& base, const ScenePatch& scene, floa
     return (float)std::sqrt(acc / std::max(1, count));
 }
 
+// RMS of the whole voice minus the sub/click/glue (used to balance the texture against the body)
+inline float measureVoiceRms(Params p, float sr = 48000.0f, const EngineAssets& assets = {})
+{
+    p.sceneCount = 1; p.subLevel = 0; p.click = 0; p.glue = 0; p.monoBelow = 0; p.outGain = 1;
+    p.attack = 0.001f; p.sustain = 1; p.decay = 1;
+    p.fx.spaceMix = 0; p.fx.chorusMix = 0; p.fx.phaserMode = PhaserMode::Off; // measure the voice, not the room
+    Engine e; giveAssets(e, assets); e.p = p; e.prepare(sr); e.setTransport(120.0, false, 0.0); e.noteOn(36, 1.0f);
+    const int total = (int)(0.6f * sr), from = (int)(0.1f * sr);
+    std::array<float, 256> l {}, r {};
+    double acc = 0; int count = 0;
+    for (int pos = 0; pos < total; pos += 256) {
+        const int len = std::min(256, total - pos);
+        e.process(l.data(), r.data(), len);
+        for (int i = 0; i < len; ++i)
+            if (pos + i >= from) { acc += (double)l[(size_t)i] * l[(size_t)i] + (double)r[(size_t)i] * r[(size_t)i]; count += 2; }
+    }
+    return (float)std::sqrt(acc / std::max(1, count));
+}
+
 // fills p.sceneGain so every scene's body sits at scene A's loudness
-inline void computeSceneGains(Params& p, float sr = 48000.0f)
+inline void computeSceneGains(Params& p, float sr = 48000.0f, const EngineAssets& assets = {})
 {
     const int n = std::clamp(p.sceneCount, 1, MaxScenes);
     auto scenes = p.scenes;
     scenes[(size_t)std::clamp(p.editScene, 0, n - 1)] = patchFromParams(p);
     std::array<float, MaxScenes> rms {};
-    for (int i = 0; i < n; ++i) rms[(size_t)i] = measureSceneLevel(p, scenes[(size_t)i], sr); // at the real rate: bright scenes live up top
+    for (int i = 0; i < n; ++i) rms[(size_t)i] = measureSceneLevel(p, scenes[(size_t)i], sr, assets); // at the real rate: bright scenes live up top
     float ref = rms[0];
     if (ref < 1e-4f) { std::array<float, MaxScenes> sorted = rms; std::sort(sorted.begin(), sorted.begin() + n); ref = sorted[(size_t)n / 2]; }
     for (int i = 0; i < MaxScenes; ++i)

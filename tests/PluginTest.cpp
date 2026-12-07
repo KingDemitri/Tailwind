@@ -211,6 +211,18 @@ int main(int argc, char** argv)
         auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
         FileOutputStream os(outDir.getChildFile("ui.png")); os.setPosition(0); os.truncate();
         PNGImageFormat().writeImageToStream(img, os);
+        // the other pages
+        std::function<void(Component*)> findTabs; std::vector<TextButton*> pages;
+        findTabs = [&](Component* c) { if (auto* b = dynamic_cast<TextButton*>(c); b != nullptr && b->getRadioGroupId() == 88) pages.push_back(b); for (auto* ch : c->getChildren()) findTabs(ch); };
+        findTabs(ed.get());
+        for (auto* b : pages) {
+            if (b->getButtonText() == "MAIN") continue;
+            b->triggerClick(); MessageManager::getInstance()->runDispatchLoopUntil(50);
+            auto pimg = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+            FileOutputStream pos(outDir.getChildFile("ui_" + b->getButtonText().toLowerCase() + ".png")); pos.setPosition(0); pos.truncate();
+            PNGImageFormat().writeImageToStream(pimg, pos);
+        }
+        if (!pages.empty()) { pages[0]->triggerClick(); MessageManager::getInstance()->runDispatchLoopUntil(30); }
         ed->setSize(TailformEditor::W * 7 / 10, TailformEditor::H * 7 / 10);
         auto small = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
         FileOutputStream os2(outDir.getChildFile("ui_small.png")); os2.setPosition(0); os2.truncate();
@@ -377,6 +389,157 @@ int main(int argc, char** argv)
         CHECK(std::abs(e->getWidth() - TailformEditor::W * 8 / 10) <= 2, "window size not restored");
     }
 
+    // 14) texture layer
+    {
+        auto renderTex = [](std::function<void(tf::Params&)> setup, int note, double seconds = 1.0) {
+            tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+            e.p.subLevel = 0; e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.toneLevel = 0; e.p.bite = 0;
+            e.p.drive = tf::Lane{ { 0, 0.0f } }; e.p.filterMode = tf::FilterMode::Off; e.p.punchSemis = 0; e.p.sustain = 1;
+            e.p.tex.level = 0.5f; e.p.tex.fxSend = 0;
+            setup(e.p);
+            e.noteOn(note, 1.0f);
+            std::vector<float> L((size_t)(48000 * seconds)), R(L.size()); e.process(L.data(), R.data(), (int)L.size());
+            return L;
+        };
+        auto peakHz = [](const std::vector<float>& x, double lo, double hi) {
+            std::vector<std::complex<double>> b(32768);
+            for (size_t i = 0; i < b.size(); ++i) b[i] = i + 8000 < x.size() ? x[i + 8000] * (0.5 - 0.5 * std::cos(2 * M_PI * (double)i / 32767)) : 0.0;
+            tf::fft(b, false);
+            double best = 0, bestHz = 0;
+            for (size_t k = 1; k < b.size() / 2; ++k) { const double hz = (double)k * 48000 / 32768; if (hz < lo || hz > hi) continue;
+                if (std::abs(b[k]) > best) { best = std::abs(b[k]); bestHz = hz; } }
+            return bestHz;
+        };
+        auto bandDb = [](const std::vector<float>& x, double lo, double hi) {
+            std::vector<std::complex<double>> b(32768);
+            for (size_t i = 0; i < b.size(); ++i) b[i] = i + 8000 < x.size() ? x[i + 8000] * (0.5 - 0.5 * std::cos(2 * M_PI * (double)i / 32767)) : 0.0;
+            tf::fft(b, false); double acc = 0; int n = 0;
+            for (size_t k = 1; k < b.size() / 2; ++k) { const double hz = (double)k * 48000 / 32768; if (hz >= lo && hz <= hi) { acc += std::norm(b[k]); ++n; } }
+            return 10 * std::log10(acc / std::max(1, n) + 1e-30);
+        };
+        const char* names[] = { "", "sine", "square", "saw", "noise", "wavetable" };
+        for (int src = 1; src <= 5; ++src) {
+            auto x = renderTex([src](tf::Params& p) { p.tex.source = (tf::TexSource)src; }, 45);
+            float pk = 0; bool fin = true; for (float v : x) { fin &= std::isfinite(v); pk = std::max(pk, std::abs(v)); }
+            std::printf("  texture source %-9s peak %.2f\n", names[src], pk);
+            CHECK(fin && pk > 0.05f && pk < 2.0f, "texture source renders badly");
+        }
+        const double plain = peakHz(renderTex([](tf::Params& p) { p.tex.source = tf::TexSource::Sine; }, 45), 50, 400);
+        const double shifted = peakHz(renderTex([](tf::Params& p) { p.tex.source = tf::TexSource::Sine; p.tex.shiftHz = 37; }, 45), 50, 400);
+        std::printf("  frequency shift: sine at %.1f Hz -> %.1f Hz with +37 Hz shift\n", plain, shifted);
+        CHECK(std::abs(plain - 110) < 2 && std::abs((shifted - plain) - 37) < 3, "frequency shifter not moving partials up by Hz");
+        const double fixedA = peakHz(renderTex([](tf::Params& p) { p.tex.source = tf::TexSource::Sine; p.tex.pitch = tf::TexPitch::Fixed; p.tex.root = 57; }, 40), 50, 1000);
+        const double fixedB = peakHz(renderTex([](tf::Params& p) { p.tex.source = tf::TexSource::Sine; p.tex.pitch = tf::TexPitch::Fixed; p.tex.root = 57; }, 47), 50, 1000);
+        std::printf("  fixed pitch (A3) under two different notes: %.1f Hz, %.1f Hz\n", fixedA, fixedB);
+        CHECK(std::abs(fixedA - 220) < 2 && std::abs(fixedB - 220) < 2, "fixed-root texture followed the note");
+        auto metal = renderTex([](tf::Params& p) { p.tex.source = tf::TexSource::Noise; p.tex.pitch = tf::TexPitch::Fixed; p.tex.root = 45;
+                                                  p.tex.reso = tf::ResoMode::Metal; p.tex.resoMix = 1; p.tex.resoDecay = 0.8f; }, 36, 1.5);
+        const double m1 = peakHz(metal, 80, 160), m2 = peakHz(metal, 250, 350), m3 = peakHz(metal, 520, 670);
+        std::printf("  metal resonators on noise at A2: %.0f, %.0f, %.0f Hz (bar modes 110, 303, 594)\n", m1, m2, m3);
+        CHECK(std::abs(m1 - 110) < 4 && std::abs(m2 - 303) < 6 && std::abs(m3 - 594) < 10, "metal resonators not at bar-mode ratios");
+        auto lp = renderTex([](tf::Params& p) { p.tex.source = tf::TexSource::Noise; p.tex.fxSend = 1;
+                                               p.filterMode = tf::FilterMode::LowPass24; p.filterHz = tf::Lane{ { 0, 400 } }; p.filterQ = 0.7f; p.toneLevel = 0.001f; }, 36);
+        const double below = bandDb(lp, 100, 300), above = bandDb(lp, 3000, 6000);
+        std::printf("  low-pass 24 at 400 Hz on noise: %.0f dB less above 3 kHz than below 300 Hz\n", below - above);
+        CHECK(below - above > 50, "low-pass 24 is not filtering");
+
+        // plugin side: sample load, generate (level by ear), undo, state
+        TailformProcessor tp; tp.prepareToPlay(48000, 256);
+        auto f = outDir.getChildFile("tex_noise.wav");
+        {
+            std::vector<float> x(48000 * 2); Random r(3); float lpz = 0; for (auto& v : x) { lpz += 0.3f * (r.nextFloat() * 2 - 1 - lpz); v = lpz; }
+            AudioBuffer<float> b(1, (int)x.size()); b.copyFrom(0, 0, x.data(), (int)x.size());
+            f.deleteFile(); WavAudioFormat wav; std::unique_ptr<OutputStream> os = std::make_unique<FileOutputStream>(f);
+            auto w = wav.createWriterFor(os, AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(1).withBitsPerSample(24));
+            if (w) w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+        }
+        String msg; CHECK(tp.loadTextureSample(f, msg), "texture sample failed to load"); std::printf("  texture sample: %s\n", msg.toRawUTF8());
+        const auto desc = tp.generateTexture();
+        std::printf("  generate: %s, resonators=%d\n", desc.toRawUTF8(), (int)tp.apvts.getRawParameterValue(ids::texReso)->load());
+        {
+            auto set = [&](const String& id, float v) { auto* q = tp.apvts.getParameter(id); q->setValueNotifyingHost(q->convertTo0to1(v)); };
+            set(ids::subLevel, 0); set(ids::click, 0); set(ids::glue, 0);
+            const float texLevel = tp.apvts.getRawParameterValue(ids::texLevel)->load();
+            auto level = [&](bool texOn, bool bodyOn) {
+                set(ids::texLevel, texOn ? texLevel : 0.0f); set(ids::toneLevel, bodyOn ? 0.5f : 0.0f);
+                double c; auto out = run(tp, { {0.0, 36, 1.0f}, {0.6, 36, 0} }, 1.0, 256, c);
+                const float l = out.getRMSLevel(0, 4800, 24000), r = out.getRMSLevel(1, 4800, 24000);
+                return Decibels::gainToDecibels(std::sqrt(0.5f * (l * l + r * r)));
+            };
+            set(ids::toneLevel, 0.5f);
+            const float bodyDb = level(false, true), texDb = level(true, false);
+            std::printf("  generated texture sits %.1f dB under the body (target 6)\n", bodyDb - texDb);
+            CHECK(std::abs((bodyDb - texDb) - 6.0f) < 2.0f, "generate did not set a sensible texture level");
+            set(ids::texLevel, texLevel);
+        }
+        const float before = tp.apvts.getRawParameterValue(ids::texShift)->load();
+        tp.randomizeTexture();
+        tp.undoTexture();
+        CHECK(std::abs(tp.apvts.getRawParameterValue(ids::texShift)->load() - before) < 1e-3f, "undo did not restore the texture");
+        MemoryBlock st; tp.getStateInformation(st);
+        TailformProcessor tq; tq.setStateInformation(st.getData(), (int)st.getSize());
+        CHECK(tq.hasTextureSample() && tq.textureSampleName == tp.textureSampleName, "texture sample lost in state");
+        f.deleteFile();
+    }
+
+    // 15) analog + FX
+    {
+        auto render = [](std::function<void(tf::Params&)> setup, double offAt, double seconds, int note = 36) {
+            tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+            e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.punchSemis = 0; e.p.sustain = 1; e.p.release = 0.05f;
+            setup(e.p);
+            e.noteOn(note, 1.0f);
+            std::vector<float> L((size_t)(48000 * seconds)), R(L.size());
+            const int off = (int)(offAt * 48000);
+            e.process(L.data(), R.data(), off); e.noteOff(note);
+            e.process(L.data() + off, R.data() + off, (int)L.size() - off);
+            return std::make_pair(L, R);
+        };
+        auto rms = [](const std::vector<float>& x, double a, double b) { double acc = 0; int n = 0;
+            for (size_t i = (size_t)(a * 48000); i < (size_t)(b * 48000) && i < x.size(); ++i) { acc += (double)x[i] * x[i]; ++n; }
+            return 10 * std::log10(acc / std::max(1, n) + 1e-30); };
+        auto allFx = [](tf::Params& p) {
+            p.fx.phaserMode = tf::PhaserMode::Free; p.fx.phaserMix = 1; p.fx.phaserFeedback = 0.8f;
+            p.fx.chorusMix = 1; p.fx.spaceMix = 1; p.fx.spaceDecay = 6;
+            p.analogSat = tf::AnalogSat::Tape; p.analogAmount = 1;
+        };
+        // the sub never goes through saturation / phaser / chorus / space
+        const auto dry = render([](tf::Params& p) { p.toneLevel = 0; }, 0.8, 2.0);
+        const auto wet = render([&](tf::Params& p) { p.toneLevel = 0; allFx(p); }, 0.8, 2.0);
+        double d = 0, e = 0; for (size_t i = 0; i < dry.first.size(); ++i) { d += std::pow(dry.first[i] - wet.first[i], 2); e += std::pow(dry.first[i], 2); }
+        std::printf("  sub with every FX + saturation on vs off: %.0f dB difference\n", 10 * std::log10(d / e + 1e-30));
+        CHECK(10 * std::log10(d / e + 1e-30) < -100, "FX or saturation touched the sub");
+        // space leaves a tail; ducking keeps it down under the note
+        const auto noSpace = render([](tf::Params& p) { p.subLevel = 0; }, 0.8, 2.5);
+        const auto space = render([](tf::Params& p) { p.subLevel = 0; p.fx.spaceMix = 1; p.fx.spaceDecay = 4; p.fx.spaceDuck = 1; }, 0.8, 2.5);
+        std::printf("  space tail 0.5 s after release: %.0f dB (dry: %.0f dB)\n", rms(space.first, 1.3, 1.6), rms(noSpace.first, 1.3, 1.6));
+        CHECK(rms(space.first, 1.3, 1.6) > rms(noSpace.first, 1.3, 1.6) + 40, "space has no tail");
+        auto wetOnly = [&](const std::pair<std::vector<float>, std::vector<float>>& a, const std::pair<std::vector<float>, std::vector<float>>& b, double t0, double t1) {
+            std::vector<float> x(a.first.size()); for (size_t i = 0; i < x.size(); ++i) x[i] = a.first[i] - b.first[i]; return rms(x, t0, t1); };
+        const auto ducked = render([](tf::Params& p) { p.subLevel = 0; p.fx.spaceMix = 1; p.fx.spaceDecay = 4; p.fx.spaceDuck = 1; }, 0.8, 1.2);
+        const auto unducked = render([](tf::Params& p) { p.subLevel = 0; p.fx.spaceMix = 1; p.fx.spaceDecay = 4; p.fx.spaceDuck = 0; }, 0.8, 1.2);
+        std::printf("  reverb under the held note: %.1f dB with duck, %.1f dB without\n", wetOnly(ducked, noSpace, 0.4, 0.75), wetOnly(unducked, noSpace, 0.4, 0.75));
+        CHECK(wetOnly(ducked, noSpace, 0.4, 0.75) < wetOnly(unducked, noSpace, 0.4, 0.75) - 6, "ducking does not hold the reverb down");
+        // drift: two notes land on slightly different pitches
+        auto pitchOf = [](const std::vector<float>& x) { double zc = 0; int n = 0; double last = -1;
+            for (size_t i = 24000; i + 1 < 48000 && i + 1 < x.size(); ++i) if (x[i] <= 0 && x[i + 1] > 0) { const double t = (double)i + x[i] / (x[i] - x[i + 1]); if (last >= 0) { zc += t - last; ++n; } last = t; }
+            return n ? 48000.0 / (zc / n) : 0.0; };
+        const auto a1 = render([](tf::Params& p) { p.toneLevel = 0; p.analogDrift = 1; }, 1.0, 1.0);
+        tf::Engine dummy; (void)dummy;
+        const double f1 = pitchOf(a1.first), f0 = pitchOf(render([](tf::Params& p) { p.toneLevel = 0; }, 1.0, 1.0).first);
+        std::printf("  analog drift: note at %.2f Hz vs %.2f Hz without drift (%.1f cents)\n", f1, f0, 1200 * std::log2(f1 / f0));
+        CHECK(std::abs(1200 * std::log2(f1 / f0)) > 0.1 && std::abs(1200 * std::log2(f1 / f0)) < 15, "drift out of range");
+        // EQ
+        const auto eqOff = render([](tf::Params& p) { (void)p; }, 1.0, 1.0);
+        const auto eqLow = render([](tf::Params& p) { p.fx.eqLowGain = 12; p.fx.eqLowFreq = 200; }, 1.0, 1.0);
+        std::printf("  EQ +12 dB low shelf: %.1f dB louder\n", rms(eqLow.first, 0.3, 0.9) - rms(eqOff.first, 0.3, 0.9));
+        CHECK(rms(eqLow.first, 0.3, 0.9) - rms(eqOff.first, 0.3, 0.9) > 8, "EQ low shelf does nothing");
+        // everything at once stays finite
+        const auto all = render([&](tf::Params& p) { allFx(p); p.analogDrift = 1; p.fx.eqHighCut = 1000; p.fx.eqMidGain = 12; p.fx.phaserFeedback = -0.95f; }, 1.0, 3.0);
+        bool fin = true; float pk = 0; for (float v : all.first) { fin &= std::isfinite(v); pk = std::max(pk, std::abs(v)); }
+        CHECK(fin && pk < 8, "FX blew up at extreme settings");
+    }
+
     // 13) editor automation (like pluginval): random values for every parameter from another thread
     //     while the editor is open, the message loop runs, and audio is processed
     {
@@ -455,17 +618,18 @@ int main(int argc, char** argv)
             fn(c); for (auto* ch : c->getChildren()) walk(ch, fn);
         };
         auto rectOf = [&](Component* c) { return ed->getLocalArea(c, c->getLocalBounds()).toFloat(); };
-        TextButton* gritTab = nullptr; Slider* punch = nullptr; ComboBox* modeBox = nullptr;
+        TextButton* gritTab = nullptr; Slider* punch = nullptr; ComboBox* modeBox = nullptr; std::vector<TextButton*> pageTabs;
         std::vector<Rectangle<float>> skip, tabs;
         walk(ed.get(), [&](Component* c) {
             if (auto* b = dynamic_cast<TextButton*>(c)) {
                 const auto t = b->getButtonText();
                 if (t == "GRIT" && b->getRadioGroupId() == 77) gritTab = b;
-                if (b->getRadioGroupId() == 77) tabs.push_back(rectOf(b));
-                if (t == "IMPORT" || t == "SAVE") skip.push_back(rectOf(b).expanded(2)); // open OS file dialogs
+                if (b->getRadioGroupId() == 77 || b->getRadioGroupId() == 88) tabs.push_back(rectOf(b));
+                if (b->getRadioGroupId() == 88) pageTabs.push_back(b);
+                if (t == "IMPORT" || t == "SAVE" || t == "LOAD SAMPLE") skip.push_back(rectOf(b).expanded(2)); // open OS file dialogs
             }
-            if (auto* k = dynamic_cast<Knob*>(c)) if (k->name.getText() == "PUNCH") punch = &k->slider;
-            if (auto* cb = dynamic_cast<ChoiceBox*>(c)) if (cb->name.getText() == "MODE") modeBox = &cb->box;
+            if (auto* k = dynamic_cast<Knob*>(c)) if (k->name.getText() == "PUNCH" && punch == nullptr) punch = &k->slider;
+            if (auto* cb = dynamic_cast<ChoiceBox*>(c)) if (cb->name.getText() == "MODE" && modeBox == nullptr && cb->isShowing()) modeBox = &cb->box;
         });
         CHECK(gritTab && punch && modeBox, "could not find controls to test");
         if (gritTab && punch && modeBox) {
@@ -483,7 +647,9 @@ int main(int argc, char** argv)
             CHECK(popupClicks > popupsBefore, "clicking a dropdown did not open its menu");
         }
         int clicks = 0;
-        for (int pass = 0; pass < 2; ++pass) {   // at 100% and at 70% window size
+        CHECK(pageTabs.size() >= 2, "page tabs not found");
+        for (int pass = 0; pass < 2 * (int)pageTabs.size(); ++pass) {   // every page, at 100% and at 70% window size
+            if (!pageTabs.empty()) { pageTabs[(size_t)pass % pageTabs.size()]->triggerClick(); pump(); }
             const float sc = (float)ed->getWidth() / (float)TailformEditor::W;
             auto scaled = [&](Rectangle<float> r) { return r; };
             std::vector<Point<float>> deferred;
@@ -508,6 +674,7 @@ int main(int argc, char** argv)
                 click(pos, LB); click(pos, LB); click(pos, RB);
             }
             for (auto& pt : deferred) { click(pt, LB); ++clicks; }
+            if (pass + 1 != (int)pageTabs.size()) continue; // resize once every page has been swept at full size
             ed->setSize(TailformEditor::W * 7 / 10, TailformEditor::H * 7 / 10); pump();
             // rects were measured at the old size: rescale them for the next pass
             const float k = (float)ed->getWidth() / ((float)TailformEditor::W * sc);

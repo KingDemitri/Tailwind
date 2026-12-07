@@ -107,8 +107,11 @@ Knob::Knob(AudioProcessorValueTreeState& s, const String& id, const String& labe
         const auto unit = p->getLabel();
         const bool isInt = dynamic_cast<AudioParameterInt*>(p) != nullptr;
         const bool zeroIsOff = unit == "Hz" && p->convertFrom0to1(0.0f) <= 0.0f; // e.g. Split, Mono <
-        slider.textFromValueFunction = [unit, isInt, bipolar, zeroIsOff](double v) {
+        const bool topIsOff = unit == "Hz" && p->convertFrom0to1(1.0f) >= 19999.0f; // e.g. High Cut
+        slider.textFromValueFunction = [unit, isInt, bipolar, zeroIsOff, topIsOff](double v) {
             if (zeroIsOff && v < 20.0) return String("Off");
+            if (topIsOff && v >= 19500.0) return String("Off");
+            if (unit == "note") return MidiMessage::getMidiNoteName(roundToInt(v), true, true, 3);
             const double a = std::abs(v);
             const int dec = isInt ? 0 : a >= 100 ? 0 : a >= 10 ? 1 : 2;
             String s = (bipolar && v > 0.0005 ? "+" : "") + String(v, dec);
@@ -749,6 +752,82 @@ void SceneStrip::resized()
     hint.setBounds(r);
 }
 
+// ============================================================ texture: sample slot + generate
+SampleSlot::SampleSlot(TailformProcessor& p) : proc(p)
+{
+    loadBtn.setTooltip("Load a sample for the texture layer (or drop a file here)");
+    loadBtn.onClick = [this] {
+        chooser = std::make_unique<FileChooser>("Load a texture sample", File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                             [safe = Component::SafePointer<SampleSlot>(this)](const FileChooser& fc) {
+            const auto f = fc.getResult();
+            if (safe != nullptr && f.existsAsFile()) safe->load(f);
+        });
+    };
+    addAndMakeVisible(loadBtn);
+}
+
+void SampleSlot::load(const File& f)
+{
+    String msg;
+    statusError = !proc.loadTextureSample(f, msg);
+    status = msg;
+    repaint();
+}
+
+bool SampleSlot::isInterestedInFileDrag(const StringArray& files)
+{
+    for (auto& f : files) if (File(f).hasFileExtension("wav;aif;aiff;flac;ogg;mp3")) return true;
+    return false;
+}
+
+void SampleSlot::filesDropped(const StringArray& files, int, int)
+{
+    dragOver = false;
+    for (auto& f : files) if (File(f).hasFileExtension("wav;aif;aiff;flac;ogg;mp3")) { load(File(f)); break; }
+    repaint();
+}
+
+void SampleSlot::paint(Graphics& g)
+{
+    if (dragOver) { g.setColour(pal::accent.withAlpha(0.15f)); g.fillRoundedRectangle(getLocalBounds().toFloat(), 6); }
+    g.setFont(pal::font(11.5f));
+    g.setColour(statusError ? Colour(0xffff6b6b) : pal::dim);
+    const String name = proc.textureSampleName.isNotEmpty() ? proc.textureSampleName : String("no sample (drop one here)");
+    g.drawFittedText(status.isNotEmpty() ? status : name, getLocalBounds().withTrimmedTop(54).reduced(2, 0), Justification::centredTop, 3);
+}
+
+void SampleSlot::resized() { loadBtn.setBounds(getLocalBounds().withTrimmedTop(16).withHeight(32).reduced(2, 0)); }
+
+GeneratePanel::GeneratePanel(TailformProcessor& p) : proc(p)
+{
+    gen.setTooltip("Build a texture from the loaded sample's character (pitched/noisy, bright/dark)");
+    rnd.setTooltip("New random texture (level is matched by ear)");
+    nudge.setTooltip("Small random changes");
+    undo.setTooltip("Step back");
+    gen.onClick = [this] { status = proc.generateTexture(); repaint(); };
+    rnd.onClick = [this] { proc.randomizeTexture(); status = "randomized"; repaint(); };
+    nudge.onClick = [this] { proc.nudgeTexture(); status = "nudged"; repaint(); };
+    undo.onClick = [this] { status = proc.undoTexture() ? "undone" : "nothing to undo"; repaint(); };
+    for (auto* b : { &gen, &rnd, &nudge, &undo }) addAndMakeVisible(*b);
+}
+
+void GeneratePanel::paint(Graphics& g)
+{
+    g.setColour(pal::dim); g.setFont(pal::font(11.5f));
+    g.drawFittedText(status, getLocalBounds().removeFromBottom(30), Justification::centred, 2);
+}
+
+void GeneratePanel::resized()
+{
+    auto r = getLocalBounds().withTrimmedTop(14).withTrimmedBottom(32);
+    auto top = r.removeFromTop(r.getHeight() / 2);
+    gen.setBounds(top.removeFromLeft(top.getWidth() / 2).reduced(3));
+    rnd.setBounds(top.reduced(3));
+    nudge.setBounds(r.removeFromLeft(r.getWidth() / 2).reduced(3));
+    undo.setBounds(r.reduced(3));
+}
+
 // ============================================================ preset bar
 PresetBar::PresetBar(TailformProcessor& p) : proc(p)
 {
@@ -828,14 +907,13 @@ void PresetBar::paint(Graphics& g)
 {
     g.setColour(pal::accent); g.setFont(pal::font(26.0f, true));
     g.drawText("TAILFORM", 18, 0, 200, getHeight(), Justification::centredLeft);
-    g.setColour(pal::dim); g.setFont(pal::font(12.0f));
-    g.drawText("808 motion bass", 160, 2, 140, getHeight(), Justification::centredLeft);
+
 }
 
 void PresetBar::resized()
 {
     auto r = getLocalBounds().reduced(0, 10);
-    auto mid = r.withSizeKeepingCentre(560, r.getHeight());
+    auto mid = r.withLeft(452).withRight(1036); // right of the page tabs, left of SAVE / INIT
     prev.setBounds(mid.removeFromLeft(36));
     next.setBounds(mid.removeFromRight(36));
     nameBtn.setBounds(mid.reduced(6, 0));
@@ -915,6 +993,93 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     out->add(knob(ids::monoBelow, "Mono <"), K);
     out->add(knob(ids::outGain, "Output"), K);
 
+    // ---- TEXTURE page
+    sampleSlot = std::make_unique<SampleSlot>(proc);
+    generatePanel = std::make_unique<GeneratePanel>(proc);
+    auto* tsrc = mkPanel("TEXTURE SOURCE", texRow1);
+    tsrc->add(choice(ids::texSource, "Source"), 104);
+    tsrc->add(choice(ids::texTable, "Table"), 120);
+    tsrc->add(*sampleSlot, 124);
+    tsrc->add(knob(ids::texLevel, "Level"), K);
+    auto* tpitch = mkPanel("PITCH", texRow1);
+    tpitch->add(choice(ids::texPitch, "Pitch"), 110);
+    tpitch->add(knob(ids::texSemi, "Semi", true), K);
+    tpitch->add(knob(ids::texRoot, "Root"), K);
+    auto* tgrain = mkPanel("GRAINS / POSITION", texRow1);
+    tgrain->add(knob(ids::texGrainSize, "Size"), K);
+    tgrain->add(knob(ids::texGrainDensity, "Density"), K);
+    tgrain->add(knob(ids::texGrainJitter, "Jitter"), K);
+    tgrain->add(knob(ids::texMorph, "Position", true), K);
+    auto* tshape = mkPanel("SHAPE", texRow1);
+    tshape->add(choice(ids::texEnv, "Envelope"), 96);
+    tshape->add(knob(ids::texDecay, "Hit Decay"), K);
+    tshape->add(knob(ids::texWidth, "Width"), K);
+    tshape->add(knob(ids::texFxSend, "FX Send"), K);
+
+    auto* tinh = mkPanel("INHARMONIC", texRow2);
+    tinh->add(knob(ids::texShift, "Shift", true), K);
+    tinh->add(knob(ids::texRing, "Ring"), K);
+    tinh->add(knob(ids::texRingRatio, "Ratio"), K);
+    auto* treso = mkPanel("RESONATORS", texRow2);
+    treso->add(choice(ids::texReso, "Tuning"), 104);
+    treso->add(knob(ids::texResoMix, "Mix"), K);
+    treso->add(knob(ids::texResoDecay, "Ring Time"), K);
+    auto* tdest = mkPanel("DESTROY", texRow2);
+    tdest->add(knob(ids::texFold, "Fold"), K);
+    tdest->add(knob(ids::texCrush, "Crush"), K);
+    auto* tchop = mkPanel("CHOP (SOFT)", texRow2);
+    tchop->add(knob(ids::texChop, "Depth"), K);
+    tchop->add(choice(ids::texChopRate, "Rate"), 80);
+    tchop->add(knob(ids::texChopSmooth, "Smooth"), K);
+    auto* tgen = mkPanel("GENERATE", texRow2);
+    tgen->add(*generatePanel, 236);
+
+    // ---- FX page
+    auto* fan = mkPanel("ANALOG", fxRow1);
+    fan->add(knob(ids::analogDrift, "Drift"), K);
+    fan->add(choice(ids::analogSat, "Saturation"), 110);
+    fan->add(knob(ids::analogAmount, "Amount"), K);
+    auto* fph = mkPanel("PHASER", fxRow1);
+    fph->add(choice(ids::phaserMode, "Mode"), 104);
+    fph->add(choice(ids::phaserStages, "Stages"), 66);
+    fph->add(knob(ids::phaserRate, "Rate"), K);
+    fph->add(choice(ids::phaserSync, "Sync"), 80);
+    fph->add(knob(ids::phaserCenter, "Centre"), K);
+    fph->add(knob(ids::phaserDepth, "Depth"), K);
+    fph->add(knob(ids::phaserFeedback, "Feedback", true), K);
+    fph->add(knob(ids::phaserMix, "Mix"), K);
+    auto* fch = mkPanel("CHORUS", fxRow1);
+    fch->add(knob(ids::chorusMix, "Mix"), K);
+    fch->add(knob(ids::chorusRate, "Rate"), K);
+    fch->add(knob(ids::chorusDepth, "Depth"), K);
+    auto* fsp = mkPanel("SPACE (SUB STAYS DRY)", fxRow2);
+    fsp->add(knob(ids::spaceMix, "Mix"), K);
+    fsp->add(knob(ids::spaceSize, "Size"), K);
+    fsp->add(knob(ids::spaceDecay, "Decay"), K);
+    fsp->add(knob(ids::spaceDamp, "Damping"), K);
+    fsp->add(knob(ids::spacePreDelay, "Pre-delay"), K);
+    fsp->add(knob(ids::spaceDuck, "Duck"), K);
+    auto* feq = mkPanel("EQ", fxRow2);
+    feq->add(knob(ids::eqLowGain, "Low", true), K);
+    feq->add(knob(ids::eqLowFreq, "Low Hz"), K);
+    feq->add(knob(ids::eqMidGain, "Mid", true), K);
+    feq->add(knob(ids::eqMidFreq, "Mid Hz"), K);
+    feq->add(knob(ids::eqMidQ, "Mid Q"), K);
+    feq->add(knob(ids::eqHighGain, "High", true), K);
+    feq->add(knob(ids::eqHighFreq, "High Hz"), K);
+    feq->add(knob(ids::eqHighCut, "High Cut"), K);
+
+    // page tabs
+    const char* pageNames[] = { "MAIN", "TEXTURE", "FX" };
+    for (int i = 0; i < 3; ++i) {
+        pageBtn[i].setButtonText(pageNames[i]);
+        pageBtn[i].setRadioGroupId(88);
+        pageBtn[i].setClickingTogglesState(true);
+        pageBtn[i].onClick = [this, i] { if (pageBtn[i].getToggleState()) showPage(i); };
+        content.addAndMakeVisible(pageBtn[i]);
+        pageBtn[i].setBounds(176 + i * 88, 12, 84, 34);
+    }
+
     // layout in design coordinates (the whole content is scaled as a unit)
     content.setBounds(0, 0, W, H);
     presetBar.setBounds(0, 0, W, 58);
@@ -933,6 +1098,12 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     };
     layoutRow(row1, 522, 182);
     layoutRow(row2, 712, 182);
+    layoutRow(texRow1, 522, 182);
+    layoutRow(texRow2, 712, 182);
+    layoutRow(fxRow1, 522, 182);
+    layoutRow(fxRow2, 712, 182);
+    pageBtn[0].setToggleState(true, dontSendNotification);
+    showPage(0);
 
     setResizable(true, true);
     getConstrainer()->setFixedAspectRatio((double)W / H);
@@ -940,6 +1111,16 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     setSize(roundToInt(W * savedScale), roundToInt(H * savedScale));
     sizeReady = true;
     startTimerHz(30);
+}
+
+void TailformEditor::showPage(int page)
+{
+    for (auto* pn : row1) pn->setVisible(page == 0);
+    for (auto* pn : row2) pn->setVisible(page == 0);
+    for (auto* pn : texRow1) pn->setVisible(page == 1);
+    for (auto* pn : texRow2) pn->setVisible(page == 1);
+    for (auto* pn : fxRow1) pn->setVisible(page == 2);
+    for (auto* pn : fxRow2) pn->setVisible(page == 2);
 }
 
 TailformEditor::~TailformEditor()

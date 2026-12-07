@@ -60,7 +60,7 @@ jobs:
           Expand-Archive pv.zip -DestinationPath pv -Force
           foreach ($seed in 1, 42, 9001) {
             Write-Host "=== seed $seed"
-            & .\pv\pluginval.exe --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 900000 --validate "build\Tailform_artefacts\Release\VST3\Tailform.vst3"
+            & .\pv\pluginval.exe --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 900000 --output-dir pv_logs --validate "build\Tailform_artefacts\Release\VST3\Tailform.vst3"
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
       - name: Analyse crash dump
@@ -74,11 +74,14 @@ jobs:
             Write-Host "=== $($d.Name)"
             & $cdb.FullName -z $d.FullName -y "srv*;$env:GITHUB_WORKSPACE\build" -c ".ecxr; kp 60; !analyze -v; q" | Select-Object -Last 160
           }
+          Get-ChildItem pv_logs -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "=== $($_.Name)"; Get-Content $_.FullName -Tail 80 }
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: windows-crash-dumps
-          path: D:\dumps
+          path: |
+            D:\dumps
+            pv_logs
       - name: Collect
         shell: pwsh
         run: |

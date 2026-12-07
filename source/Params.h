@@ -12,7 +12,16 @@ TF_ID(filterMode) TF_ID(filterQ) TF_ID(filterGain) TF_ID(combFb)
 TF_ID(attack) TF_ID(decay) TF_ID(sustain) TF_ID(release) TF_ID(click) TF_ID(velSens)
 TF_ID(motionSpeed) TF_ID(driftAmount) TF_ID(morphOffset) TF_ID(driveAmount) TF_ID(filterOffset)
 TF_ID(glue) TF_ID(monoBelow) TF_ID(outGain)
-TF_ID(splitHz) TF_ID(sceneCount) TF_ID(sceneMode) TF_ID(sceneMacro) TF_ID(sceneGlide) TF_ID(levelMatch)
+TF_ID(splitHz) TF_ID(sceneCount) TF_ID(sceneMode)
+TF_ID(texSource) TF_ID(texTable) TF_ID(texPitch) TF_ID(texRoot) TF_ID(texLevel) TF_ID(texSemi) TF_ID(texMorph)
+TF_ID(texShift) TF_ID(texRing) TF_ID(texRingRatio) TF_ID(texReso) TF_ID(texResoMix) TF_ID(texResoDecay)
+TF_ID(texFold) TF_ID(texCrush) TF_ID(texChop) TF_ID(texChopRate) TF_ID(texChopSmooth) TF_ID(texEnv) TF_ID(texDecay)
+TF_ID(texWidth) TF_ID(texFxSend) TF_ID(texGrainSize) TF_ID(texGrainDensity) TF_ID(texGrainJitter)
+TF_ID(analogDrift) TF_ID(analogSat) TF_ID(analogAmount)
+TF_ID(phaserMode) TF_ID(phaserStages) TF_ID(phaserRate) TF_ID(phaserSync) TF_ID(phaserCenter) TF_ID(phaserDepth) TF_ID(phaserFeedback) TF_ID(phaserMix)
+TF_ID(chorusMix) TF_ID(chorusRate) TF_ID(chorusDepth)
+TF_ID(spaceMix) TF_ID(spaceSize) TF_ID(spaceDecay) TF_ID(spaceDamp) TF_ID(spacePreDelay) TF_ID(spaceDuck)
+TF_ID(eqLowGain) TF_ID(eqLowFreq) TF_ID(eqMidGain) TF_ID(eqMidFreq) TF_ID(eqMidQ) TF_ID(eqHighGain) TF_ID(eqHighFreq) TF_ID(eqHighCut) TF_ID(sceneMacro) TF_ID(sceneGlide) TF_ID(levelMatch)
 #undef TF_ID
 }
 
@@ -62,7 +71,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     fl(ids::bite, "Bite", 0, 1, 0.5f);
     fl(ids::biteTime, "Bite Time", 5, 400, 30, 60, "ms");
 
-    ch(ids::filterMode, "Filter Mode", { "Off", "Peak", "Comb", "Peak+Comb" }, 1);
+    ch(ids::filterMode, "Filter Mode", { "Off", "Peak", "Comb", "Peak+Comb", "Low-pass 12", "Low-pass 24", "High-pass", "Band-pass", "Notch" }, 1);
     fl(ids::filterQ, "Filter Q", 0.5f, 20, 5, 4);
     fl(ids::filterGain, "Filter Gain", 0, 6, 2);
     fl(ids::combFb, "Comb Feedback", -0.95f, 0.95f, 0.6f);
@@ -87,6 +96,64 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     fl(ids::sceneGlide, "Scene Glide", 0, 500, 40, 80, "ms");
     bo(ids::levelMatch, "Level Match", true);
 
+    // ---- texture layer
+    ch(ids::texSource, "Texture Source", { "Off", "Sine", "Square", "Saw", "Noise", "Wavetable", "Sample" }, 0);
+    ch(ids::texTable, "Texture Table", tableNames(), 8);
+    ch(ids::texPitch, "Texture Pitch", { "Follow note", "Fixed root" }, 0);
+    l.add(std::make_unique<AudioParameterInt>(ParameterID { ids::texRoot, 1 }, "Texture Root", 24, 84, 45, AudioParameterIntAttributes().withLabel("note")));
+    fl(ids::texLevel, "Texture Level", 0, 1, 0.5f);
+    l.add(std::make_unique<AudioParameterFloat>(ParameterID { ids::texSemi, 1 }, "Texture Semi", NormalisableRange<float>(-24, 24, 1), 0.0f, AudioParameterFloatAttributes().withLabel("st")));
+    fl(ids::texMorph, "Texture Position", -1, 1, 0);
+    l.add(std::make_unique<AudioParameterFloat>(ParameterID { ids::texShift, 1 }, "Texture Shift", NormalisableRange<float>(-1000, 1000, 0, 0.35f, true), 0.0f, AudioParameterFloatAttributes().withLabel("Hz")));
+    fl(ids::texRing, "Texture Ring", 0, 1, 0);
+    fl(ids::texRingRatio, "Texture Ring Ratio", 0.25f, 8, 1.5f, 1.5f, "x");
+    ch(ids::texReso, "Texture Resonators", { "Off", "Octaves", "Fifths", "Minor", "Metal" }, 0);
+    fl(ids::texResoMix, "Texture Reso Mix", 0, 1, 0.6f);
+    fl(ids::texResoDecay, "Texture Reso Decay", 0, 1, 0.5f);
+    fl(ids::texFold, "Texture Fold", 0, 1, 0);
+    fl(ids::texCrush, "Texture Crush", 0, 1, 0);
+    fl(ids::texChop, "Texture Chop", 0, 1, 0);
+    ch(ids::texChopRate, "Texture Chop Rate", { "1/4", "1/8", "1/16", "1/32", "1/8T", "1/16T" }, 2);
+    fl(ids::texChopSmooth, "Texture Chop Smooth", 0, 1, 0.6f);
+    ch(ids::texEnv, "Texture Envelope", { "Sustain", "Hit" }, 0);
+    fl(ids::texDecay, "Texture Hit Decay", 20, 3000, 300, 300, "ms");
+    fl(ids::texWidth, "Texture Width", 0, 1, 0.7f);
+    fl(ids::texFxSend, "Texture FX Send", 0, 1, 1);
+    fl(ids::texGrainSize, "Grain Size", 10, 400, 80, 80, "ms");
+    fl(ids::texGrainDensity, "Grain Density", 2, 120, 30, 30, "/s");
+    fl(ids::texGrainJitter, "Grain Jitter", 0, 1, 0.3f);
+
+    // ---- analog
+    fl(ids::analogDrift, "Analog Drift", 0, 1, 0);
+    ch(ids::analogSat, "Saturation", { "Off", "Tape", "Transformer" }, 0);
+    fl(ids::analogAmount, "Saturation Amount", 0, 1, 0.5f);
+    // ---- FX page
+    ch(ids::phaserMode, "Phaser", { "Off", "Free", "Synced", "Filter curve" }, 0);
+    ch(ids::phaserStages, "Phaser Stages", { "4", "8", "12" }, 1);
+    fl(ids::phaserRate, "Phaser Rate", 0.02f, 10, 0.5f, 0.5f, "Hz");
+    ch(ids::phaserSync, "Phaser Sync", { "1/1", "1/2", "1/4", "1/8", "1/16", "1/8T", "1/16T", "2 bars", "4 bars" }, 3);
+    fl(ids::phaserCenter, "Phaser Centre", 60, 6000, 800, 700, "Hz");
+    fl(ids::phaserDepth, "Phaser Depth", 0, 1, 0.6f);
+    fl(ids::phaserFeedback, "Phaser Feedback", -0.95f, 0.95f, 0.5f);
+    fl(ids::phaserMix, "Phaser Mix", 0, 1, 0.8f);
+    fl(ids::chorusMix, "Chorus Mix", 0, 1, 0);
+    fl(ids::chorusRate, "Chorus Rate", 0.05f, 5, 0.6f, 0.6f, "Hz");
+    fl(ids::chorusDepth, "Chorus Depth", 0, 1, 0.5f);
+    fl(ids::spaceMix, "Space Mix", 0, 1, 0);
+    fl(ids::spaceSize, "Space Size", 0, 1, 0.6f);
+    fl(ids::spaceDecay, "Space Decay", 0.2f, 15, 2.5f, 2.5f, "s");
+    fl(ids::spaceDamp, "Space Damping", 0, 1, 0.5f);
+    fl(ids::spacePreDelay, "Space Pre-delay", 0, 250, 20, 40, "ms");
+    fl(ids::spaceDuck, "Space Duck", 0, 1, 0.5f);
+    fl(ids::eqLowGain, "EQ Low", -12, 12, 0, 0, "dB");
+    fl(ids::eqLowFreq, "EQ Low Freq", 30, 500, 120, 120, "Hz");
+    fl(ids::eqMidGain, "EQ Mid", -12, 12, 0, 0, "dB");
+    fl(ids::eqMidFreq, "EQ Mid Freq", 100, 8000, 800, 800, "Hz");
+    fl(ids::eqMidQ, "EQ Mid Q", 0.3f, 6, 0.8f, 1);
+    fl(ids::eqHighGain, "EQ High", -12, 12, 0, 0, "dB");
+    fl(ids::eqHighFreq, "EQ High Freq", 1000, 16000, 5000, 5000, "Hz");
+    fl(ids::eqHighCut, "EQ High Cut", 1000, 20000, 20000, 6000, "Hz");
+
     fl(ids::glue, "Glue", 0, 1, 0.3f);
     fl(ids::monoBelow, "Mono Below", 0, 300, 100, 0, "Hz");
     fl(ids::outGain, "Output", -24, 6, -3, 0, "dB");
@@ -100,7 +167,14 @@ struct ParamRefs
         *table, *toneLevel, *toneLowCut, *unison, *detune, *width, *bite, *biteTime, *filterMode, *filterQ,
         *filterGain, *combFb, *attack, *decay, *sustain, *release, *click, *velSens, *motionSpeed, *driftAmount,
         *morphOffset, *driveAmount, *filterOffset, *glue, *monoBelow, *outGain,
-        *sceneCount, *sceneMode, *sceneMacro, *sceneGlide, *levelMatch, *splitHz;
+        *sceneCount, *sceneMode, *sceneMacro, *sceneGlide, *levelMatch, *splitHz,
+        *texSource, *texTable, *texPitch, *texRoot, *texLevel, *texSemi, *texMorph, *texShift, *texRing, *texRingRatio,
+        *texReso, *texResoMix, *texResoDecay, *texFold, *texCrush, *texChop, *texChopRate, *texChopSmooth, *texEnv,
+        *texDecay, *texWidth, *texFxSend, *texGrainSize, *texGrainDensity, *texGrainJitter,
+        *analogDrift, *analogSat, *analogAmount, *phaserMode, *phaserStages, *phaserRate, *phaserSync, *phaserCenter,
+        *phaserDepth, *phaserFeedback, *phaserMix, *chorusMix, *chorusRate, *chorusDepth, *spaceMix, *spaceSize, *spaceDecay,
+        *spaceDamp, *spacePreDelay, *spaceDuck, *eqLowGain, *eqLowFreq, *eqMidGain, *eqMidFreq, *eqMidQ, *eqHighGain,
+        *eqHighFreq, *eqHighCut;
 
     void init(juce::AudioProcessorValueTreeState& s)
     {
@@ -116,6 +190,21 @@ struct ParamRefs
         glue = g(ids::glue); monoBelow = g(ids::monoBelow); outGain = g(ids::outGain);
         sceneCount = g(ids::sceneCount); sceneMode = g(ids::sceneMode); sceneMacro = g(ids::sceneMacro);
         sceneGlide = g(ids::sceneGlide); levelMatch = g(ids::levelMatch); splitHz = g(ids::splitHz);
+        texSource = g(ids::texSource); texTable = g(ids::texTable); texPitch = g(ids::texPitch); texRoot = g(ids::texRoot);
+        texLevel = g(ids::texLevel); texSemi = g(ids::texSemi); texMorph = g(ids::texMorph); texShift = g(ids::texShift);
+        texRing = g(ids::texRing); texRingRatio = g(ids::texRingRatio); texReso = g(ids::texReso); texResoMix = g(ids::texResoMix);
+        texResoDecay = g(ids::texResoDecay); texFold = g(ids::texFold); texCrush = g(ids::texCrush); texChop = g(ids::texChop);
+        texChopRate = g(ids::texChopRate); texChopSmooth = g(ids::texChopSmooth); texEnv = g(ids::texEnv); texDecay = g(ids::texDecay);
+        texWidth = g(ids::texWidth); texFxSend = g(ids::texFxSend); texGrainSize = g(ids::texGrainSize);
+        texGrainDensity = g(ids::texGrainDensity); texGrainJitter = g(ids::texGrainJitter);
+        analogDrift = g(ids::analogDrift); analogSat = g(ids::analogSat); analogAmount = g(ids::analogAmount);
+        phaserMode = g(ids::phaserMode); phaserStages = g(ids::phaserStages); phaserRate = g(ids::phaserRate);
+        phaserSync = g(ids::phaserSync); phaserCenter = g(ids::phaserCenter); phaserDepth = g(ids::phaserDepth);
+        phaserFeedback = g(ids::phaserFeedback); phaserMix = g(ids::phaserMix); chorusMix = g(ids::chorusMix);
+        chorusRate = g(ids::chorusRate); chorusDepth = g(ids::chorusDepth); spaceMix = g(ids::spaceMix); spaceSize = g(ids::spaceSize);
+        spaceDecay = g(ids::spaceDecay); spaceDamp = g(ids::spaceDamp); spacePreDelay = g(ids::spacePreDelay); spaceDuck = g(ids::spaceDuck);
+        eqLowGain = g(ids::eqLowGain); eqLowFreq = g(ids::eqLowFreq); eqMidGain = g(ids::eqMidGain); eqMidFreq = g(ids::eqMidFreq);
+        eqMidQ = g(ids::eqMidQ); eqHighGain = g(ids::eqHighGain); eqHighFreq = g(ids::eqHighFreq); eqHighCut = g(ids::eqHighCut);
     }
 
     // audio thread: copy scalar values into the engine params (lanes are handled separately)
@@ -138,6 +227,25 @@ struct ParamRefs
         p.sceneCount = (int)std::lround(v(sceneCount)) + 1; p.sceneNoteMode = (tf::SceneNoteMode)(int)std::lround(v(sceneMode));
         p.sceneMacro = v(sceneMacro); p.sceneGlide = v(sceneGlide) * 0.001f; p.levelMatch = v(levelMatch) > 0.5f;
         p.splitHz = v(splitHz) < 20.0f ? 0.0f : v(splitHz);
+        auto& t = p.tex;
+        t.source = (tf::TexSource)(int)std::lround(v(texSource)); t.table = (int)std::lround(v(texTable));
+        t.pitch = (tf::TexPitch)(int)std::lround(v(texPitch)); t.root = v(texRoot); t.level = v(texLevel); t.semi = v(texSemi);
+        t.morph = v(texMorph); t.shiftHz = v(texShift); t.ring = v(texRing); t.ringRatio = v(texRingRatio);
+        t.reso = (tf::ResoMode)(int)std::lround(v(texReso)); t.resoMix = v(texResoMix); t.resoDecay = v(texResoDecay);
+        t.fold = v(texFold); t.crush = v(texCrush); t.chop = v(texChop); t.chopRate = (int)std::lround(v(texChopRate));
+        t.chopSmooth = v(texChopSmooth); t.env = (tf::TexEnv)(int)std::lround(v(texEnv)); t.decay = v(texDecay) * 0.001f;
+        t.width = v(texWidth); t.fxSend = v(texFxSend); t.grainSize = v(texGrainSize) * 0.001f;
+        t.grainDensity = v(texGrainDensity); t.grainJitter = v(texGrainJitter);
+        p.analogDrift = v(analogDrift); p.analogSat = (tf::AnalogSat)(int)std::lround(v(analogSat)); p.analogAmount = v(analogAmount);
+        auto& f = p.fx;
+        f.phaserMode = (tf::PhaserMode)(int)std::lround(v(phaserMode)); f.phaserStages = (int)std::lround(v(phaserStages));
+        f.phaserRateHz = v(phaserRate); f.phaserSync = (int)std::lround(v(phaserSync)); f.phaserCenter = v(phaserCenter);
+        f.phaserDepth = v(phaserDepth); f.phaserFeedback = v(phaserFeedback); f.phaserMix = v(phaserMix);
+        f.chorusMix = v(chorusMix); f.chorusRate = v(chorusRate); f.chorusDepth = v(chorusDepth);
+        f.spaceMix = v(spaceMix); f.spaceSize = v(spaceSize); f.spaceDecay = v(spaceDecay); f.spaceDamp = v(spaceDamp);
+        f.spacePreDelay = v(spacePreDelay) * 0.001f; f.spaceDuck = v(spaceDuck);
+        f.eqLowGain = v(eqLowGain); f.eqLowFreq = v(eqLowFreq); f.eqMidGain = v(eqMidGain); f.eqMidFreq = v(eqMidFreq);
+        f.eqMidQ = v(eqMidQ); f.eqHighGain = v(eqHighGain); f.eqHighFreq = v(eqHighFreq); f.eqHighCut = v(eqHighCut);
     }
 };
 
@@ -164,6 +272,24 @@ inline void writeParamsToState(juce::AudioProcessorValueTreeState& s, const tf::
     set(ids::sceneCount, (float)(std::clamp(p.sceneCount, 1, tf::MaxScenes) - 1)); set(ids::sceneMode, (float)(int)p.sceneNoteMode);
     set(ids::sceneMacro, p.sceneMacro); set(ids::sceneGlide, p.sceneGlide * 1000); set(ids::levelMatch, p.levelMatch ? 1.f : 0.f);
     set(ids::splitHz, p.splitHz);
+    const auto& t = p.tex;
+    set(ids::texSource, (float)(int)t.source); set(ids::texTable, (float)t.table); set(ids::texPitch, (float)(int)t.pitch);
+    set(ids::texRoot, t.root); set(ids::texLevel, t.level); set(ids::texSemi, t.semi); set(ids::texMorph, t.morph);
+    set(ids::texShift, t.shiftHz); set(ids::texRing, t.ring); set(ids::texRingRatio, t.ringRatio); set(ids::texReso, (float)(int)t.reso);
+    set(ids::texResoMix, t.resoMix); set(ids::texResoDecay, t.resoDecay); set(ids::texFold, t.fold); set(ids::texCrush, t.crush);
+    set(ids::texChop, t.chop); set(ids::texChopRate, (float)t.chopRate); set(ids::texChopSmooth, t.chopSmooth);
+    set(ids::texEnv, (float)(int)t.env); set(ids::texDecay, t.decay * 1000); set(ids::texWidth, t.width); set(ids::texFxSend, t.fxSend);
+    set(ids::texGrainSize, t.grainSize * 1000); set(ids::texGrainDensity, t.grainDensity); set(ids::texGrainJitter, t.grainJitter);
+    set(ids::analogDrift, p.analogDrift); set(ids::analogSat, (float)(int)p.analogSat); set(ids::analogAmount, p.analogAmount);
+    const auto& f = p.fx;
+    set(ids::phaserMode, (float)(int)f.phaserMode); set(ids::phaserStages, (float)f.phaserStages); set(ids::phaserRate, f.phaserRateHz);
+    set(ids::phaserSync, (float)f.phaserSync); set(ids::phaserCenter, f.phaserCenter); set(ids::phaserDepth, f.phaserDepth);
+    set(ids::phaserFeedback, f.phaserFeedback); set(ids::phaserMix, f.phaserMix);
+    set(ids::chorusMix, f.chorusMix); set(ids::chorusRate, f.chorusRate); set(ids::chorusDepth, f.chorusDepth);
+    set(ids::spaceMix, f.spaceMix); set(ids::spaceSize, f.spaceSize); set(ids::spaceDecay, f.spaceDecay); set(ids::spaceDamp, f.spaceDamp);
+    set(ids::spacePreDelay, f.spacePreDelay * 1000); set(ids::spaceDuck, f.spaceDuck);
+    set(ids::eqLowGain, f.eqLowGain); set(ids::eqLowFreq, f.eqLowFreq); set(ids::eqMidGain, f.eqMidGain); set(ids::eqMidFreq, f.eqMidFreq);
+    set(ids::eqMidQ, f.eqMidQ); set(ids::eqHighGain, f.eqHighGain); set(ids::eqHighFreq, f.eqHighFreq); set(ids::eqHighCut, f.eqHighCut);
 }
 
 // message thread: push only the scene-able fields (one scene's sound) into the plugin parameters
@@ -178,4 +304,18 @@ inline void writePatchToState(juce::AudioProcessorValueTreeState& s, const tf::S
     set(ids::width, tmp.width); set(ids::bite, tmp.bite); set(ids::driveAmount, tmp.driveAmount);
     set(ids::filterMode, (float)(int)tmp.filterMode); set(ids::filterOffset, tmp.filterOffsetOct);
     set(ids::filterQ, tmp.filterQ); set(ids::filterGain, tmp.filterGain); set(ids::combFb, tmp.combFb);
+    const auto& t = tmp.tex;
+    set(ids::texLevel, t.level); set(ids::texSemi, t.semi); set(ids::texMorph, t.morph); set(ids::texShift, t.shiftHz);
+    set(ids::texRing, t.ring); set(ids::texRingRatio, t.ringRatio); set(ids::texResoMix, t.resoMix); set(ids::texResoDecay, t.resoDecay);
+    set(ids::texFold, t.fold); set(ids::texCrush, t.crush); set(ids::texChop, t.chop); set(ids::texFxSend, t.fxSend);
+}
+
+// the texture parameters (for Randomize / Nudge / Undo)
+inline const juce::StringArray& textureParamIds()
+{
+    static const juce::StringArray a { ids::texSource, ids::texTable, ids::texPitch, ids::texRoot, ids::texLevel, ids::texSemi,
+        ids::texMorph, ids::texShift, ids::texRing, ids::texRingRatio, ids::texReso, ids::texResoMix, ids::texResoDecay, ids::texFold,
+        ids::texCrush, ids::texChop, ids::texChopRate, ids::texChopSmooth, ids::texEnv, ids::texDecay, ids::texWidth, ids::texFxSend,
+        ids::texGrainSize, ids::texGrainDensity, ids::texGrainJitter };
+    return a;
 }

@@ -70,6 +70,16 @@ public:
     bool hasSceneClipboard() const { return clipboardValid; }
     tf::ScenePatch currentPatch() const;   // the knobs' current values as a scene
 
+    // ---- texture layer (message thread)
+    bool loadTextureSample(const juce::File& f, juce::String& message);
+    juce::String textureSampleName; // empty = none
+    bool hasTextureSample() const { return texSample != nullptr; }
+    juce::String generateTexture();   // from the loaded sample's character; returns a short description
+    void randomizeTexture();
+    void nudgeTexture();
+    bool undoTexture();
+    bool canUndoTexture() const { return !texUndo.empty(); }
+
     // ---- custom wavetable (message thread)
     bool importWavetableFile(const juce::File& f, juce::String& message);
     void setCustomFrames(std::vector<std::vector<float>> frames, const juce::String& name);
@@ -114,6 +124,14 @@ private:
     std::shared_ptr<tf::WaveTable> customTable;
     std::vector<std::shared_ptr<tf::WaveTable>> retiredTables; // kept alive a while after a swap
     std::atomic<double> lastBpm { 120.0 };
+    void setTextureSample(std::shared_ptr<tf::TexSample> s, const juce::String& name);
+    void pushTextureUndo();
+    void setTextureLevelByEar(float belowBodyDb);
+    void setParam(const juce::String& id, float value);
+    std::shared_ptr<tf::TexSample> texSample;
+    std::vector<std::shared_ptr<tf::TexSample>> retiredSamples;
+    std::vector<std::vector<float>> texUndo;
+    juce::Random random;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TailformProcessor)
 };

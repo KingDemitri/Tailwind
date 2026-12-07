@@ -171,6 +171,39 @@ private:
     float shownPos = -1; int shownEdit = -1, shownCount = -1;
 };
 
+// drop zone + button for the texture layer's sample
+class SampleSlot : public juce::Component, public juce::FileDragAndDropTarget
+{
+public:
+    explicit SampleSlot(TailformProcessor& p);
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
+    void fileDragExit(const juce::StringArray&) override { dragOver = false; repaint(); }
+    void filesDropped(const juce::StringArray& files, int, int) override;
+    void load(const juce::File& f);
+    juce::String status; bool statusError = false;
+private:
+    TailformProcessor& proc;
+    juce::TextButton loadBtn { "LOAD SAMPLE" };
+    std::unique_ptr<juce::FileChooser> chooser;
+    bool dragOver = false;
+};
+
+// Generate / Randomize / Nudge / Undo for the texture layer
+class GeneratePanel : public juce::Component
+{
+public:
+    explicit GeneratePanel(TailformProcessor& p);
+    void paint(juce::Graphics&) override;
+    void resized() override;
+private:
+    TailformProcessor& proc;
+    juce::TextButton gen { "GENERATE" }, rnd { "RANDOMIZE" }, nudge { "NUDGE" }, undo { "UNDO" };
+    juce::String status;
+};
+
 class PresetBar : public juce::Component
 {
 public:
@@ -212,7 +245,13 @@ private:
     std::vector<std::unique_ptr<ChoiceBox>> choices;
     std::vector<std::unique_ptr<Toggle>> toggles;
     std::vector<std::unique_ptr<Panel>> panels;
-    std::vector<Panel*> row1, row2;
+    std::vector<Panel*> row1, row2;          // MAIN page
+    std::vector<Panel*> texRow1, texRow2;    // TEXTURE page
+    std::vector<Panel*> fxRow1, fxRow2;      // FX page
+    juce::TextButton pageBtn[3];
+    std::unique_ptr<SampleSlot> sampleSlot;
+    std::unique_ptr<GeneratePanel> generatePanel;
+    void showPage(int page);
     int seenVersion = -1;
     bool sizeReady = false; // don't record the window size until construction is done
 };

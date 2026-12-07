@@ -173,6 +173,21 @@ void TailformProcessor::getStateInformation(juce::MemoryBlock& destData)
     state.appendChild(scenesToTree(), nullptr);
     state.setProperty("presetName", presetName, nullptr);
     state.setProperty("uiScale", editorScale.load(), nullptr);
+    state.removeChild(state.getChildWithName("TEXSAMPLE"), nullptr);
+    if (texSample != nullptr) {
+        juce::MemoryOutputStream raw;
+        {
+            juce::GZIPCompressorOutputStream gz(raw, 9);
+            for (float v : texSample->data) gz.writeShort((short)juce::jlimit(-32767, 32767, juce::roundToInt(v * 32767.0f)));
+        }
+        juce::ValueTree ts("TEXSAMPLE");
+        ts.setProperty("name", textureSampleName, nullptr);
+        ts.setProperty("rate", texSample->rate, nullptr);
+        ts.setProperty("root", texSample->rootNote, nullptr);
+        ts.setProperty("length", (int)texSample->data.size(), nullptr);
+        ts.setProperty("data", raw.getMemoryBlock().toBase64Encoding(), nullptr);
+        state.appendChild(ts, nullptr);
+    }
     state.removeChild(state.getChildWithName("CUSTOMTABLE"), nullptr);
     if (!customFrames.empty()) {
         juce::MemoryOutputStream raw;
@@ -213,6 +228,21 @@ void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
                 }
             }
         }
+        if (auto ts = tree.getChildWithName("TEXSAMPLE"); ts.isValid()) {
+            juce::MemoryBlock packed;
+            const int n = ts.getProperty("length", 0);
+            if (n > 0 && packed.fromBase64Encoding(ts.getProperty("data").toString())) {
+                juce::MemoryInputStream in(packed, false);
+                juce::GZIPDecompressorInputStream gz(in);
+                auto smp = std::make_shared<tf::TexSample>();
+                smp->data.resize((size_t)n);
+                for (auto& v : smp->data) v = (float)gz.readShort() / 32767.0f;
+                smp->rate = (float)ts.getProperty("rate", 44100.0f);
+                smp->rootNote = (float)ts.getProperty("root", 60.0f);
+                setTextureSample(smp, ts.getProperty("name").toString());
+            }
+        }
+        tree.removeChild(tree.getChildWithName("TEXSAMPLE"), nullptr);
         const auto scenesTree = tree.getChildWithName("SCENES").createCopy();
         tree.removeChild(tree.getChildWithName("LANES"), nullptr);
         tree.removeChild(tree.getChildWithName("CUSTOMTABLE"), nullptr);
@@ -238,7 +268,8 @@ void TailformProcessor::loadFactoryPreset(int index)
     tmp.scenes[0] = tf::patchFromParams(fp.p);
     for (int i = n; i < tf::MaxScenes; ++i) tmp.scenes[(size_t)i] = tmp.scenes[(size_t)n - 1];
     tmp.editScene = 0;
-    if (n > 1) tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f); else tmp.sceneGain.fill(1.0f);
+    if (n > 1) tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f, { customTable.get(), texSample.get() });
+    else tmp.sceneGain.fill(1.0f);
     {
         const juce::SpinLock::ScopedLockType sl(laneLock);
         sceneStore = tmp.scenes; sceneGains = tmp.sceneGain;
@@ -415,7 +446,7 @@ void TailformProcessor::timerCallback()
         tmp.scenes = sceneStore;
     }
     tmp.editScene = editScene.load();
-    tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f);
+    tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f, { customTable.get(), texSample.get() });
     {
         const juce::SpinLock::ScopedLockType sl(laneLock);
         sceneGains = tmp.sceneGain;
@@ -480,6 +511,168 @@ void TailformProcessor::setCustomFrames(std::vector<std::vector<float>> frames, 
     while (retiredTables.size() > 4) retiredTables.erase(retiredTables.begin()); // long unused by the audio thread
     customTable = wt;
     eng.customTable.store(wt.get(), std::memory_order_release);
+    eng.texture.customTable.store(wt.get(), std::memory_order_release);
 }
+
+// ---------------- texture layer ----------------
+void TailformProcessor::setParam(const juce::String& id, float value)
+{
+    if (auto* prm = apvts.getParameter(id)) prm->setValueNotifyingHost(prm->convertTo0to1(value));
+}
+
+void TailformProcessor::setTextureSample(std::shared_ptr<tf::TexSample> s, const juce::String& name)
+{
+    if (texSample) retiredSamples.push_back(texSample);
+    while (retiredSamples.size() > 4) retiredSamples.erase(retiredSamples.begin()); // long unused by the audio thread
+    texSample = std::move(s);
+    textureSampleName = name;
+    eng.texture.sample.store(texSample.get(), std::memory_order_release);
+}
+
+bool TailformProcessor::loadTextureSample(const juce::File& f, juce::String& message)
+{
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(f));
+    if (r == nullptr) { message = "Couldn't read " + f.getFileName(); return false; }
+    const int len = (int)std::min<juce::int64>(r->lengthInSamples, (juce::int64)(r->sampleRate * 10.0)); // first 10 s
+    if (len < 256) { message = f.getFileName() + " is too short"; return false; }
+    juce::AudioBuffer<float> buf((int)r->numChannels, len);
+    r->read(&buf, 0, len, 0, true, true);
+    auto smp = std::make_shared<tf::TexSample>();
+    smp->data.assign((size_t)len, 0.0f);
+    for (int c = 0; c < buf.getNumChannels(); ++c) {
+        auto* d = buf.getReadPointer(c);
+        for (int i = 0; i < len; ++i) smp->data[(size_t)i] += d[i] / (float)buf.getNumChannels();
+    }
+    float peak = 0; for (float v : smp->data) peak = std::max(peak, std::abs(v));
+    if (peak < 1e-5f) { message = f.getFileName() + " is silent"; return false; }
+    for (auto& v : smp->data) v /= peak;
+    smp->rate = (float)r->sampleRate;
+    const double hz = tf::detectPitchHz(smp->data, r->sampleRate);
+    smp->rootNote = hz > 0 ? (float)(69.0 + 12.0 * std::log2(hz / 440.0)) : 60.0f;
+    pushTextureUndo();
+    setTextureSample(smp, f.getFileNameWithoutExtension());
+    setParam(ids::texSource, (float)(int)tf::TexSource::Sample);
+    message = f.getFileName() + (hz > 0 ? "  -  pitched, " + juce::MidiMessage::getMidiNoteName(juce::roundToInt(smp->rootNote), true, true, 3)
+                                        : juce::String("  -  unpitched"));
+    ++stateVersion;
+    return true;
+}
+
+void TailformProcessor::pushTextureUndo()
+{
+    std::vector<float> snap;
+    for (auto& id : textureParamIds()) snap.push_back(apvts.getParameter(id)->getValue());
+    texUndo.push_back(std::move(snap));
+    if (texUndo.size() > 30) texUndo.erase(texUndo.begin());
+}
+
+bool TailformProcessor::undoTexture()
+{
+    if (texUndo.empty()) return false;
+    const auto snap = texUndo.back(); texUndo.pop_back();
+    const auto& idsList = textureParamIds();
+    for (int i = 0; i < idsList.size() && i < (int)snap.size(); ++i)
+        apvts.getParameter(idsList[i])->setValueNotifyingHost(snap[(size_t)i]);
+    return true;
+}
+
+// set the texture level so it sits a given amount under the body, by rendering both (not by formula)
+void TailformProcessor::setTextureLevelByEar(float belowBodyDb)
+{
+    tf::Params p; refs.read(p);
+    const auto ls = getLanes();
+    for (int i = 0; i < tf::NumLanes; ++i) p.lane(i) = ls[(size_t)i];
+    const float sr = getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f;
+    tf::Params bodyOnly = p; bodyOnly.tex.source = tf::TexSource::Off;
+    tf::Params texOnly = p; texOnly.toneLevel = 0; texOnly.tex.level = 0.5f;
+    const tf::EngineAssets assets { customTable.get(), texSample.get() };
+    const float body = tf::measureVoiceRms(bodyOnly, sr, assets), tex = tf::measureVoiceRms(texOnly, sr, assets);
+    if (tex < 1e-6f) return;
+    const float target = (body > 1e-6f ? body : 0.2f) * juce::Decibels::decibelsToGain(-belowBodyDb);
+    setParam(ids::texLevel, juce::jlimit(0.03f, 1.0f, 0.5f * target / tex));
+}
+
+void TailformProcessor::randomizeTexture()
+{
+    pushTextureUndo();
+    auto& R = random;
+    auto pick = [&R](std::initializer_list<float> v) { return *(v.begin() + R.nextInt((int)v.size())); };
+    const bool sample = texSample != nullptr && R.nextFloat() < 0.5f;
+    setParam(ids::texSource, sample ? 6.0f : pick({ 4, 5, 5, 3, 2 })); // noise, wavetable (x2), saw, square
+    setParam(ids::texTable, (float)R.nextInt(tf::TableBank::get().size()));
+    const bool fixed = R.nextFloat() < 0.3f;
+    setParam(ids::texPitch, fixed ? 1.0f : 0.0f);
+    setParam(ids::texRoot, (float)(33 + R.nextInt(25)));
+    setParam(ids::texSemi, pick({ 0, 0, 12, 7, -12, 19, 24 }));
+    setParam(ids::texMorph, R.nextFloat() * 1.2f - 0.6f);
+    setParam(ids::texShift, R.nextFloat() < 0.5f ? 0.0f : (R.nextFloat() * 2 - 1) * (20.0f + 260.0f * R.nextFloat()));
+    setParam(ids::texRing, R.nextFloat() < 0.4f ? 0.2f + 0.6f * R.nextFloat() : 0.0f);
+    setParam(ids::texRingRatio, pick({ 1.41f, 2.76f, 1.73f, 3.3f, 0.71f, 5.4f }));
+    setParam(ids::texReso, R.nextFloat() < 0.75f ? pick({ 4, 4, 3, 2, 1 }) : 0.0f);
+    setParam(ids::texResoMix, 0.3f + 0.6f * R.nextFloat());
+    setParam(ids::texResoDecay, 0.2f + 0.7f * R.nextFloat());
+    setParam(ids::texFold, R.nextFloat() < 0.5f ? 0.5f * R.nextFloat() : 0.0f);
+    setParam(ids::texCrush, R.nextFloat() < 0.3f ? 0.15f + 0.4f * R.nextFloat() : 0.0f);
+    setParam(ids::texChop, R.nextFloat() < 0.2f ? 0.2f + 0.3f * R.nextFloat() : 0.0f); // mostly smooth, unlike ShiverMill
+    setParam(ids::texChopSmooth, 0.5f + 0.5f * R.nextFloat());
+    setParam(ids::texEnv, R.nextFloat() < 0.4f ? 1.0f : 0.0f);
+    setParam(ids::texDecay, 80.0f + 900.0f * R.nextFloat());
+    setParam(ids::texWidth, 0.5f + 0.5f * R.nextFloat());
+    setParam(ids::texFxSend, 0.3f + 0.7f * R.nextFloat());
+    setParam(ids::texGrainSize, 30.0f + 170.0f * R.nextFloat());
+    setParam(ids::texGrainDensity, 15.0f + 50.0f * R.nextFloat());
+    setParam(ids::texGrainJitter, R.nextFloat());
+    setTextureLevelByEar(4.0f + 6.0f * R.nextFloat());
+}
+
+void TailformProcessor::nudgeTexture()
+{
+    pushTextureUndo();
+    for (auto& id : textureParamIds()) {
+        auto* prm = apvts.getParameter(id);
+        if (dynamic_cast<juce::AudioParameterChoice*>(prm) != nullptr || id == ids::texRoot || id == ids::texSemi) continue;
+        if (id == ids::texLevel) continue;
+        prm->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, prm->getValue() + (random.nextFloat() * 2 - 1) * 0.08f));
+    }
+}
+
+juce::String TailformProcessor::generateTexture()
+{
+    if (texSample == nullptr) { randomizeTexture(); return "No sample loaded: randomised instead"; }
+    pushTextureUndo();
+    float flat = 0, centroid = 1000;
+    tf::spectralCharacter(texSample->data, texSample->rate, flat, centroid);
+    const double hz = tf::detectPitchHz(texSample->data, texSample->rate);
+    const bool pitched = hz > 0, noisy = flat > 0.25f, bright = centroid > 2500;
+    auto& R = random;
+    setParam(ids::texSource, (float)(int)tf::TexSource::Sample);
+    setParam(ids::texPitch, pitched ? 0.0f : 1.0f);              // pitched: play it in key with the bass
+    setParam(ids::texRoot, (float)(40 + R.nextInt(10)));         // unpitched: resonate at a fixed low root
+    setParam(ids::texSemi, pitched ? (R.nextFloat() < 0.5f ? 12.0f : 0.0f) : 0.0f);
+    setParam(ids::texGrainSize, noisy ? 30.0f + 40.0f * R.nextFloat() : 90.0f + 120.0f * R.nextFloat());
+    setParam(ids::texGrainDensity, noisy ? 40.0f + 30.0f * R.nextFloat() : 18.0f + 15.0f * R.nextFloat());
+    setParam(ids::texGrainJitter, noisy ? 0.6f : 0.25f);
+    setParam(ids::texMorph, R.nextFloat() * 0.6f - 0.3f);
+    if (noisy) { // noise gets tuned: metal or minor resonators, a little shift and fold
+        setParam(ids::texReso, R.nextFloat() < 0.65f ? (float)(int)tf::ResoMode::Metal : (float)(int)tf::ResoMode::Minor);
+        setParam(ids::texResoMix, 0.6f + 0.3f * R.nextFloat()); setParam(ids::texResoDecay, 0.45f + 0.35f * R.nextFloat());
+        setParam(ids::texShift, (R.nextFloat() < 0.5f ? -1.0f : 1.0f) * (25.0f + 70.0f * R.nextFloat()));
+        setParam(ids::texFold, 0.1f + 0.2f * R.nextFloat()); setParam(ids::texRing, 0.0f);
+    } else {     // tonal material gets inharmonic colour instead
+        setParam(ids::texReso, R.nextFloat() < 0.5f ? (float)(int)tf::ResoMode::Fifths : (float)(int)tf::ResoMode::Octaves);
+        setParam(ids::texResoMix, 0.25f + 0.25f * R.nextFloat()); setParam(ids::texResoDecay, 0.3f + 0.3f * R.nextFloat());
+        setParam(ids::texRing, 0.25f + 0.35f * R.nextFloat()); setParam(ids::texRingRatio, R.nextFloat() < 0.5f ? 1.41f : 2.76f);
+        setParam(ids::texShift, 0.0f); setParam(ids::texFold, 0.2f * R.nextFloat());
+    }
+    setParam(ids::texCrush, 0.0f); setParam(ids::texChop, 0.0f);
+    setParam(ids::texFxSend, bright ? 0.35f : 0.8f);              // keep very bright material out of the grit
+    setParam(ids::texWidth, 0.7f + 0.3f * R.nextFloat());
+    setParam(ids::texEnv, 0.0f);
+    setTextureLevelByEar(6.0f);
+    return juce::String(pitched ? "pitched" : "unpitched") + (noisy ? ", noisy" : ", tonal") + (bright ? ", bright" : ", dark");
+}
+
+
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new TailformProcessor(); }

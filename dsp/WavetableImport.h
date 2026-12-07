@@ -199,6 +199,47 @@ inline ImportResult importWavetable(std::vector<float> mono, double sr, int clmF
     return res;
 }
 
+// pitch of a sample in Hz (0 if it has no clear pitch), from several windows
+inline double detectPitchHz(const std::vector<float>& x, double sr)
+{
+    using namespace detail;
+    const size_t n = x.size();
+    const double minP = sr / 2000.0, maxP = sr / 20.0;
+    const size_t win = (size_t)std::min<double>((double)n / 3, std::max(2048.0, 2.5 * maxP));
+    if (n < win + (size_t)maxP + 8) return 0;
+    std::vector<double> periods;
+    for (int k = 0; k < 7; ++k) {
+        const size_t pos = (size_t)((double)k / 7 * (double)(n - win - (size_t)maxP - 4));
+        double cl; const double P = detectPeriod(x, pos, win, minP, maxP, cl);
+        if (P > 0 && cl > 0.75) periods.push_back(P);
+    }
+    if (periods.size() < 3) return 0;
+    std::sort(periods.begin(), periods.end());
+    return sr / periods[periods.size() / 2];
+}
+
+// how noisy (0 = pure tone .. 1 = white noise) and how bright (spectral centroid, Hz) a sample is
+inline void spectralCharacter(const std::vector<float>& x, double sr, float& flatness, float& centroidHz)
+{
+    const int N = 2048;
+    double flatAcc = 0, cenAcc = 0; int frames = 0;
+    std::vector<std::complex<double>> b(N);
+    for (size_t pos = 0; pos + (size_t)N <= x.size() && frames < 40; pos += std::max<size_t>((size_t)N, x.size() / 40)) {
+        for (int i = 0; i < N; ++i) b[(size_t)i] = x[pos + (size_t)i] * (0.5 - 0.5 * std::cos(2 * M_PI * i / (N - 1)));
+        fft(b, false);
+        double lg = 0, ar = 0, num = 0, den = 0;
+        for (int k = 1; k < N / 2; ++k) {
+            const double pw = std::norm(b[(size_t)k]) + 1e-12;
+            lg += std::log(pw); ar += pw; num += pw * k * sr / N; den += pw;
+        }
+        const int K = N / 2 - 1;
+        if (ar / K < 1e-10) continue;
+        flatAcc += std::exp(lg / K) / (ar / K); cenAcc += num / den; ++frames;
+    }
+    flatness = frames ? (float)(flatAcc / frames) : 0.0f;
+    centroidHz = frames ? (float)(cenAcc / frames) : 1000.0f;
+}
+
 // frames -> band-limited morphing WaveTable
 inline void buildTableFromFrames(WaveTable& wt, const std::vector<std::vector<float>>& frames)
 {
