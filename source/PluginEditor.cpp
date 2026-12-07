@@ -106,7 +106,9 @@ Knob::Knob(AudioProcessorValueTreeState& s, const String& id, const String& labe
         slider.setDoubleClickReturnValue(true, p->convertFrom0to1(p->getDefaultValue()));
         const auto unit = p->getLabel();
         const bool isInt = dynamic_cast<AudioParameterInt*>(p) != nullptr;
-        slider.textFromValueFunction = [unit, isInt, bipolar](double v) {
+        const bool zeroIsOff = unit == "Hz" && p->convertFrom0to1(0.0f) <= 0.0f; // e.g. Split, Mono <
+        slider.textFromValueFunction = [unit, isInt, bipolar, zeroIsOff](double v) {
+            if (zeroIsOff && v < 20.0) return String("Off");
             const double a = std::abs(v);
             const int dec = isInt ? 0 : a >= 100 ? 0 : a >= 10 ? 1 : 2;
             String s = (bipolar && v > 0.0005 ? "+" : "") + String(v, dec);
@@ -891,6 +893,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     grit->add(knob(ids::bite, "Bite"), K);
     grit->add(knob(ids::biteTime, "Bite Time"), K);
     grit->add(knob(ids::driveAmount, "Grit Amt"), K);
+    grit->add(knob(ids::splitHz, "Split"), K);
 
     auto* filt = mkPanel("MOTION FILTER", row2);
     filt->add(choice(ids::filterMode, "Mode"), 104);

@@ -68,6 +68,8 @@ jobs:
           path: dist
 
   macos:
+    # Mac minutes cost 10x on private repos: build on demand (Run workflow) or for tagged releases
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

@@ -62,18 +62,23 @@ struct DCBlock
     void reset() { x1 = y1 = 0; }
 };
 
-// Linkwitz-Riley 4th-order split: low + high sums back to flat magnitude
-struct LR4
+// Linkwitz-Riley 8th-order split (Butterworth-4 squared): 48 dB/oct, low + high sums to an allpass.
+// Steep on purpose: heavy grit on the high band would otherwise amplify what leaks in from below the split.
+struct Crossover
 {
-    SVF lp1, lp2, hp1, hp2;
-    void set(float fc, float sr) { lp1.set(fc, 0.70710678f, sr); lp2.copyCoefsFrom(lp1); hp1.copyCoefsFrom(lp1); hp2.copyCoefsFrom(lp1); }
+    std::array<SVF, 4> lp, hp;
+    void set(float fc, float sr)
+    {
+        const float q[4] = { 0.54119610f, 1.30656296f, 0.54119610f, 1.30656296f };
+        for (int i = 0; i < 4; ++i) { lp[(size_t)i].set(fc, q[i], sr); hp[(size_t)i].copyCoefsFrom(lp[(size_t)i]); }
+    }
     void tick(float x, float& lo, float& hi)
     {
-        float l, b, h, l2, b2, h2;
-        lp1.tick(x, l, b, h);  lp2.tick(l, l2, b2, h2); lo = l2;
-        hp1.tick(x, l, b, h);  hp2.tick(h, l2, b2, h2); hi = h2;
+        float l, b, h;
+        lo = x; for (auto& f : lp) { f.tick(lo, l, b, h); lo = l; }
+        hi = x; for (auto& f : hp) { f.tick(hi, l, b, h); hi = h; }
     }
-    void reset() { lp1.reset(); lp2.reset(); hp1.reset(); hp2.reset(); }
+    void reset() { for (auto& f : lp) f.reset(); for (auto& f : hp) f.reset(); }
 };
 
 enum class FilterMode { Off = 0, Peak, Comb, PeakComb };
@@ -515,7 +520,7 @@ private:
     float env = 0, vel = 1, t = 0, tPunch = 0, cur = 36, target = 36, bend = 0, modWheel = 0;
     double bpm = 120.0, blockPpq = 0.0, freeT = 0.0; bool hostPlaying = false; int64_t transportSamples = 0;
     double subPhase = 0; std::array<double, 7> uPhase {};
-    std::array<SVF, 2> hpf, pk; std::array<Comb, 2> comb; std::array<DCBlock, 2> dcb; std::array<LR4, 2> split; SVF sideHp;
+    std::array<SVF, 2> hpf, pk; std::array<Comb, 2> comb; std::array<DCBlock, 2> dcb; std::array<Crossover, 2> split; SVF sideHp;
     float splitHz = -1.0f;
     std::vector<int> held;
     uint32_t rng = 12345;

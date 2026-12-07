@@ -12,7 +12,7 @@ TF_ID(filterMode) TF_ID(filterQ) TF_ID(filterGain) TF_ID(combFb)
 TF_ID(attack) TF_ID(decay) TF_ID(sustain) TF_ID(release) TF_ID(click) TF_ID(velSens)
 TF_ID(motionSpeed) TF_ID(driftAmount) TF_ID(morphOffset) TF_ID(driveAmount) TF_ID(filterOffset)
 TF_ID(glue) TF_ID(monoBelow) TF_ID(outGain)
-TF_ID(sceneCount) TF_ID(sceneMode) TF_ID(sceneMacro) TF_ID(sceneGlide) TF_ID(levelMatch)
+TF_ID(splitHz) TF_ID(sceneCount) TF_ID(sceneMode) TF_ID(sceneMacro) TF_ID(sceneGlide) TF_ID(levelMatch)
 #undef TF_ID
 }
 
@@ -78,6 +78,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     fl(ids::driftAmount, "Drift Amount", 0, 2, 1, 0, "x");
     fl(ids::morphOffset, "Morph Offset", -1, 1, 0);
     fl(ids::driveAmount, "Grit Amount", 0, 2, 1, 0, "x");
+    fl(ids::splitHz, "Split", 0, 1000, 0, 200, "Hz"); // grit + motion filter only above this; 0 = whole body
     fl(ids::filterOffset, "Filter Offset", -4, 4, 0, 0, "oct");
 
     ch(ids::sceneCount, "Scenes", { "1", "2", "3", "4", "5", "6", "7", "8" }, 0);
@@ -99,7 +100,7 @@ struct ParamRefs
         *table, *toneLevel, *toneLowCut, *unison, *detune, *width, *bite, *biteTime, *filterMode, *filterQ,
         *filterGain, *combFb, *attack, *decay, *sustain, *release, *click, *velSens, *motionSpeed, *driftAmount,
         *morphOffset, *driveAmount, *filterOffset, *glue, *monoBelow, *outGain,
-        *sceneCount, *sceneMode, *sceneMacro, *sceneGlide, *levelMatch;
+        *sceneCount, *sceneMode, *sceneMacro, *sceneGlide, *levelMatch, *splitHz;
 
     void init(juce::AudioProcessorValueTreeState& s)
     {
@@ -114,7 +115,7 @@ struct ParamRefs
         morphOffset = g(ids::morphOffset); driveAmount = g(ids::driveAmount); filterOffset = g(ids::filterOffset);
         glue = g(ids::glue); monoBelow = g(ids::monoBelow); outGain = g(ids::outGain);
         sceneCount = g(ids::sceneCount); sceneMode = g(ids::sceneMode); sceneMacro = g(ids::sceneMacro);
-        sceneGlide = g(ids::sceneGlide); levelMatch = g(ids::levelMatch);
+        sceneGlide = g(ids::sceneGlide); levelMatch = g(ids::levelMatch); splitHz = g(ids::splitHz);
     }
 
     // audio thread: copy scalar values into the engine params (lanes are handled separately)
@@ -136,6 +137,7 @@ struct ParamRefs
         p.glue = v(glue); p.monoBelow = v(monoBelow); p.outGain = juce::Decibels::decibelsToGain(v(outGain), -60.0f);
         p.sceneCount = (int)std::lround(v(sceneCount)) + 1; p.sceneNoteMode = (tf::SceneNoteMode)(int)std::lround(v(sceneMode));
         p.sceneMacro = v(sceneMacro); p.sceneGlide = v(sceneGlide) * 0.001f; p.levelMatch = v(levelMatch) > 0.5f;
+        p.splitHz = v(splitHz) < 20.0f ? 0.0f : v(splitHz);
     }
 };
 
@@ -161,6 +163,7 @@ inline void writeParamsToState(juce::AudioProcessorValueTreeState& s, const tf::
     set(ids::outGain, -3.0f);
     set(ids::sceneCount, (float)(std::clamp(p.sceneCount, 1, tf::MaxScenes) - 1)); set(ids::sceneMode, (float)(int)p.sceneNoteMode);
     set(ids::sceneMacro, p.sceneMacro); set(ids::sceneGlide, p.sceneGlide * 1000); set(ids::levelMatch, p.levelMatch ? 1.f : 0.f);
+    set(ids::splitHz, p.splitHz);
 }
 
 // message thread: push only the scene-able fields (one scene's sound) into the plugin parameters

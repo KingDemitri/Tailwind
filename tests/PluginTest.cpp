@@ -312,6 +312,41 @@ int main(int argc, char** argv)
         CHECK(on < 1.5f, "level match does not even out scene loudness");
     }
 
+    // 12) crossover
+    {
+        // the split itself must be transparent: low + high = the input, delayed in phase only
+        tf::Crossover xo; xo.set(200.0f, 48000.0f);
+        double ein = 0, eout = 0;
+        for (int i = 0; i < 96000; ++i) {
+            float x = 0; for (int h = 1; h <= 40; ++h) x += std::sin(2.0f * MathConstants<float>::pi * 55.0f * h * i / 48000.0f) / h;
+            float lo, hi; xo.tick(x, lo, hi);
+            if (i >= 24000) { ein += (double)x * x; eout += (double)(lo + hi) * (lo + hi); }
+        }
+        std::printf("  crossover alone (saw through low+high): %.3f dB\n", 10 * std::log10(eout / ein));
+        CHECK(std::abs(10 * std::log10(eout / ein)) < 0.1, "the split is not transparent");
+
+        // a pure sine 1.6 octaves under a 200 Hz split must stay clean under maximum grit
+        auto render = [](float split, float drive) {
+            tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+            e.p.subLevel = 0; e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.bite = 0; e.p.unison = 1;
+            e.p.table = 5; e.p.morph = tf::Lane{ { 0, 0.0f } }; e.p.toneLowCut = 0; e.p.filterMode = tf::FilterMode::Off; // Sync at 0 = sine
+            e.p.drive = tf::Lane{ { 0, drive } }; e.p.splitHz = split; e.p.punchSemis = 0; e.p.sustain = 1;
+            e.noteOn(36, 1.0f);
+            std::vector<float> L(48000), R(48000); e.process(L.data(), R.data(), 48000);
+            auto bin = [&](double f) { double re = 0, im = 0;
+                for (int i = 12000; i < 48000; ++i) { re += L[(size_t)i] * std::cos(2 * M_PI * f * i / 48000); im += L[(size_t)i] * std::sin(2 * M_PI * f * i / 48000); }
+                return std::sqrt(re * re + im * im) / 18000; };
+            const double f0 = 440.0 * std::pow(2.0, (36 - 69) / 12.0);
+            return std::make_pair(bin(f0), bin(3 * f0)); // fundamental, 3rd harmonic
+        };
+        const auto clean = render(0, 0), noSplit = render(0, 1.0f), withSplit = render(200, 1.0f);
+        auto db = [](double v) { return 20 * std::log10(v + 1e-12); };
+        std::printf("  sine under max grit: 3rd harmonic %.0f dB below the fundamental without split, %.0f dB with a 200 Hz split\n",
+                    db(noSplit.first) - db(noSplit.second), db(withSplit.first) - db(withSplit.second));
+        std::printf("  fundamental vs clean: %.1f dB without split, %.1f dB with split\n", db(noSplit.first) - db(clean.first), db(withSplit.first) - db(clean.first));
+        CHECK(db(withSplit.first) - db(withSplit.second) > 40, "split did not keep the low end clean under grit");
+    }
+
     // 10) instant destroy: hosts create, load and delete instances within milliseconds
     {
         TailformProcessor src; src.loadFactoryPreset(presetIndex(src, "Shapeshifter"));
