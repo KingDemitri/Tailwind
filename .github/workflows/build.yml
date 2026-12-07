@@ -61,8 +61,23 @@ jobs:
           foreach ($seed in 1, 42, 9001) {
             Write-Host "=== seed $seed"
             & .\pv\pluginval.exe --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 900000 --output-dir pv_logs --validate "build\Tailform_artefacts\Release\VST3\Tailform.vst3"
-            if ($LASTEXITCODE -ne 0) { exit 1 }
+            if ($LASTEXITCODE -ne 0) { Write-Host ("pluginval exit code: {0} (0x{0:X8})" -f $LASTEXITCODE); exit 1 }
           }
+      - name: "pluginval under the debugger (seed 1): print the stack where it dies"
+        if: failure()
+        shell: pwsh
+        run: |
+          $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers" -Recurse -Filter cdb.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          if (-not $cdb) { Write-Host "cdb not found"; exit 0 }
+          @(
+            'sxe -c ".echo === ACCESS VIOLATION ===; .ecxr; kp 60; q" av',
+            'sxe -c ".echo === STACK OVERFLOW ===; kp 60; q" sov',
+            'sxe -c ".echo === FAST FAIL / ABORT ===; kp 60; q" c0000409',
+            'sxe -c ".echo === BREAKPOINT ===; kp 60; q" bpe',
+            'sxe -c ".echo === PROCESS EXIT ===; kp 60; q" epr',
+            'g'
+          ) | Set-Content pv.cdb
+          & $cdb.FullName -o -g -G -y "$env:GITHUB_WORKSPACE\build" -cf pv.cdb .\pv\pluginval.exe --strictness-level 10 --validate-in-process --random-seed 1 --timeout-ms 900000 --validate "build\Tailform_artefacts\Release\VST3\Tailform.vst3" 2>&1 | Select-Object -Last 220
       - name: Analyse crash dump
         if: failure()
         shell: pwsh
