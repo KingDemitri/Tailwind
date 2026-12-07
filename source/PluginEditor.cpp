@@ -756,15 +756,18 @@ void SceneStrip::resized()
 SampleSlot::SampleSlot(TailformProcessor& p) : proc(p)
 {
     loadBtn.setTooltip("Load a sample for the texture layer (or drop a file here)");
-    loadBtn.onClick = [this] {
-        chooser = std::make_unique<FileChooser>("Load a texture sample", File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
-        chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
-                             [safe = Component::SafePointer<SampleSlot>(this)](const FileChooser& fc) {
-            const auto f = fc.getResult();
-            if (safe != nullptr && f.existsAsFile()) safe->load(f);
-        });
-    };
+    loadBtn.onClick = [this] { browse(); };
     addAndMakeVisible(loadBtn);
+}
+
+void SampleSlot::browse() // a member function: MSVC mis-reads `this` in a lambda nested inside another lambda
+{
+    chooser = std::make_unique<FileChooser>("Load a texture sample", File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                         [safe = Component::SafePointer<SampleSlot>(this)](const FileChooser& fc) {
+        const auto f = fc.getResult();
+        if (safe != nullptr && f.existsAsFile()) safe->load(f);
+    });
 }
 
 void SampleSlot::load(const File& f)

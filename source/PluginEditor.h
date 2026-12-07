@@ -183,6 +183,7 @@ public:
     void fileDragExit(const juce::StringArray&) override { dragOver = false; repaint(); }
     void filesDropped(const juce::StringArray& files, int, int) override;
     void load(const juce::File& f);
+    void browse();
     juce::String status; bool statusError = false;
 private:
     TailformProcessor& proc;

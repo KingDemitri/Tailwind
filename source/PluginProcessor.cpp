@@ -327,6 +327,13 @@ bool TailformProcessor::loadUserPreset(const juce::File& file)
     return false;
 }
 
+double TailformProcessor::getTailLengthSeconds() const
+{
+    const double release = apvts.getRawParameterValue(ids::release)->load() * 0.001;
+    const double space = apvts.getRawParameterValue(ids::spaceMix)->load() > 0.0f ? apvts.getRawParameterValue(ids::spaceDecay)->load() : 0.0;
+    return juce::jmax(0.5, release + space + 0.2);
+}
+
 // ---------------- scenes ----------------
 int TailformProcessor::getSceneCount() const
 {

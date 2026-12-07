@@ -153,7 +153,7 @@ public:
                 resL[(size_t)k].tick(l, lp, bp, hp); rl += resL[(size_t)k].k * bp;
                 resR[(size_t)k].tick(r, lp, bp, hp); rr += resR[(size_t)k].k * bp;
             }
-            const float comp = 0.5f * std::sqrt(Q);
+            const float comp = 2.0f * std::sqrt(Q); // narrow bands carry little energy: make up for it, tanh caps the peaks
             rl = std::tanh(rl * comp); rr = std::tanh(rr * comp);
             l += (rl - l) * tp.resoMix; r += (rr - r) * tp.resoMix;
         }

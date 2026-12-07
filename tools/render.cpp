@@ -57,6 +57,19 @@ static std::vector<Note> pattern(const std::string& cat, const std::string& name
         for (int rep = 0; rep < 2; ++rep) for (auto& n : pat) s.push_back({ rep * 8 + n[0], n[1], (int)n[2], n[3] });
         return s;
     }
+    if (cat == "NEURO") { // 1/8-1/16 rhythm with a slide
+        std::vector<Note> s;
+        float pat[][4] = { {0,0.45f,26,1},{0.5f,0.2f,26,0.8f},{0.75f,0.7f,29,1},{1.5f,0.2f,26,0.7f},{1.75f,1.2f,24,1},
+                           {3,0.45f,26,1},{3.5f,0.4f,31,0.9f},{4,0.2f,26,0.8f},{4.25f,0.2f,26,0.8f},{4.5f,1.4f,22,1},{6,1.9f,26,1} };
+        for (int rep = 0; rep < 2; ++rep) for (auto& n : pat) s.push_back({ rep * 8 + n[0], n[1], (int)n[2], n[3] });
+        return s;
+    }
+    if (cat == "WAVE") // long notes with gaps so the ducked room blooms
+        return { {0, 3, 26, 1}, {4, 3, 24, 1}, {8, 2, 29, 1}, {10.5f, 1, 31, 1}, {12, 3.5f, 26, 1} };
+    if (cat == "TEXTURE" || cat == "808")
+        return cat == "808" ? std::vector<Note>{ {0, 1.5f, 26, 1}, {1.5f, 1.5f, 26, 0.9f}, {3, 0.5f, 26, 1}, {3.5f, 2.5f, 31, 1}, {5.5f, 2.5f, 26, 1},
+                                                 {8, 1.5f, 26, 1}, {9.5f, 1.5f, 29, 0.9f}, {11, 1, 24, 1}, {12, 4, 26, 1} }
+                            : std::vector<Note>{ {0, 3, 26, 1}, {4, 1, 26, 0.9f}, {5, 1, 29, 1}, {6, 2, 24, 1}, {8, 4, 22, 1} };
     // long held notes for everything tail-oriented
     return { {0, 8, 26, 1}, {10, 8, 24, 1}, {20, 4, 22, 1}, {24, 4, 29, 1} };
 }

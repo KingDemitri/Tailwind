@@ -87,9 +87,10 @@ int main(int argc, char** argv)
     for (int i = 0; i < (int)p.factory().size(); ++i) {
         p.loadFactoryPreset(i);
         double cpu = 0;
-        // odd block size on purpose (hosts do this)
-        auto out = run(p, seq, 6.0, 437, cpu);
-        totalCpu += cpu; totalAudio += 6.0;
+        // odd block size on purpose (hosts do this); long enough for the reported tail (reverb) to finish
+        const double len = 5.0 + std::max(1.0, p.getTailLengthSeconds() * 1.3);
+        auto out = run(p, seq, len, 437, cpu);
+        totalCpu += cpu; totalAudio += len;
         float pk = 0; bool finite = true;
         for (int c = 0; c < 2; ++c) {
             auto* d = out.getReadPointer(c);
@@ -97,7 +98,7 @@ int main(int argc, char** argv)
         }
         // tail must decay to silence after release
         float tail = 0; for (int s = out.getNumSamples() - 4800; s < out.getNumSamples(); ++s) tail = std::max(tail, std::abs(out.getSample(0, s)));
-        std::printf("%-20s peak %.2f  tail %.5f  cpu %.1f%%\n", p.factory()[(size_t)i].name.c_str(), pk, tail, 100.0 * cpu / 6.0);
+        std::printf("%-20s peak %.2f  tail %.5f  cpu %.1f%%\n", p.factory()[(size_t)i].name.c_str(), pk, tail, 100.0 * cpu / len);
         CHECK(finite, "non-finite output");
         CHECK(pk > 0.1f && pk <= 1.0f, "peak out of range");
         CHECK(tail < 1e-3f, "note did not release");

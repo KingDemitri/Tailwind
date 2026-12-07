@@ -38,7 +38,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.5; }
+    double getTailLengthSeconds() const override; // release + reverb decay, so hosts don't cut tails when rendering
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
