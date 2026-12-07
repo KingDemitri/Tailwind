@@ -275,7 +275,7 @@ static int readClmFrameSize(const juce::File& f)
         char id[4]; if (in.read(id, 4) != 4) break;
         const auto size = (juce::uint32)in.readInt();
         if (std::memcmp(id, "clm ", 4) == 0) {
-            juce::MemoryBlock mb; in.readIntoMemoryBlock(mb, (ssize_t)std::min<juce::uint32>(size, 256));
+            juce::MemoryBlock mb; in.readIntoMemoryBlock(mb, (juce::ssize_t)std::min<juce::uint32>(size, 256));
             const auto txt = mb.toString();
             const int at = txt.indexOf("<!>");
             return at >= 0 ? txt.substring(at + 3).getIntValue() : 0;
