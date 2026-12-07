@@ -38,6 +38,6 @@ The mod wheel pushes the morph position up, and pitch bend covers ±2 semitones.
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --target Tailform_VST3
 ```
-CMake downloads JUCE 8.0.4 automatically. Add `-DTAILFORM_BUILD_TESTS=ON` to build:
+CMake downloads JUCE 8.0.15 automatically. Add `-DTAILFORM_BUILD_TESTS=ON` to build:
 - `TailformTest`: a headless test that renders every preset, checks the output, round-trips the saved state, and screenshots the UI.
 - `TailformRender`: renders every factory preset to WAV files so you can audition sound changes without a DAW.

@@ -14,7 +14,7 @@ else()
     include(FetchContent)
     FetchContent_Declare(JUCE
         GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-        GIT_TAG 8.0.4
+        GIT_TAG 8.0.15
         GIT_SHALLOW ON)
     FetchContent_MakeAvailable(JUCE)
 endif()
@@ -63,8 +63,12 @@ target_link_libraries(Tailform
         juce::juce_audio_processors
     PUBLIC
         juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Link-time optimisation is left off on Windows: it was implicated in a crash-on-click in FL Studio (see ShiverMill).
+if(NOT WIN32)
+    target_link_libraries(Tailform PUBLIC juce::juce_recommended_lto_flags)
+endif()
 
 # ---- headless test harness (not part of the plugin build)
 option(TAILFORM_BUILD_TESTS "Build the headless test app" OFF)

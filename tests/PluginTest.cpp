@@ -3,6 +3,33 @@
 #include "../source/PluginEditor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <chrono>
+#if JUCE_LINUX
+ #include <dlfcn.h>
+// Headless X servers have no window manager, so some WM atoms JUCE expects don't exist yet.
+// Create them up front (test-only) so opening a real window works under Xvfb.
+static void createWindowManagerAtoms()
+{
+    void* x = dlopen("libX11.so.6", RTLD_NOW);
+    if (x == nullptr) return;
+    using OpenFn = void* (*)(const char*);
+    using InternFn = unsigned long (*)(void*, const char*, int);
+    using CloseFn = int (*)(void*);
+    auto open = (OpenFn)dlsym(x, "XOpenDisplay");
+    auto intern = (InternFn)dlsym(x, "XInternAtom");
+    auto close = (CloseFn)dlsym(x, "XCloseDisplay");
+    if (!open || !intern || !close) return;
+    if (void* d = open(nullptr)) {
+        for (auto* n : { "WM_PROTOCOLS", "WM_TAKE_FOCUS", "WM_DELETE_WINDOW", "_NET_WM_PING", "WM_CHANGE_STATE", "WM_STATE",
+                         "_NET_WM_WINDOW_TYPE", "_NET_WM_STATE", "_NET_WM_STATE_HIDDEN", "_NET_WM_STATE_MAXIMIZED_HORZ",
+                         "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_MOVERESIZE", "_NET_FRAME_EXTENTS",
+                         "_NET_WORKAREA", "_MOTIF_WM_HINTS", "_WIN_HINTS" })
+            intern(d, n, 0);
+        (void)close; // keep this connection open: Xvfb resets (dropping the atoms) when its last client disconnects
+    }
+}
+#else
+static void createWindowManagerAtoms() {}
+#endif
 #include <cstdio>
 
 using namespace juce;
@@ -45,6 +72,7 @@ static void writeWav(const File& f, const AudioBuffer<float>& b)
 
 int main(int argc, char** argv)
 {
+    createWindowManagerAtoms();
     ScopedJuceInitialiser_GUI init;
     const File outDir(argc > 1 ? String(argv[1]) : File::getCurrentWorkingDirectory().getFullPathName());
 
@@ -98,6 +126,7 @@ int main(int argc, char** argv)
     CHECK(q.getLanes()[tf::LaneMorph].pts.size() == lanes[tf::LaneMorph].pts.size(), "preset lanes lost");
     pf.deleteFile();
 
+    std::printf("state + preset tests done\n");
     // 4) editor snapshot mid-note
     p.loadFactoryPreset(0);
     { double c; run(p, { {0.0, 26, 1.0f} }, 1.3, 512, c); }
@@ -111,6 +140,52 @@ int main(int argc, char** argv)
         auto small = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
         FileOutputStream os2(outDir.getChildFile("ui_small.png")); os2.setPosition(0); os2.truncate();
         PNGImageFormat().writeImageToStream(small, os2);
+    }
+
+    std::printf("snapshots done\n");
+    // 5) click storm: put the editor in a real window and send real mouse events everywhere
+    {
+        std::unique_ptr<AudioProcessorEditor> ed(p.createEditor());
+        ed->addToDesktop(0); // plain window: headless X servers have no window manager
+        ed->setVisible(true);
+        auto* peer = ed->getPeer();
+        CHECK(peer != nullptr, "no window peer");
+        auto pump = [] { MessageManager::getInstance()->runDispatchLoopUntil(15); };
+        const auto L = ModifierKeys::leftButtonModifier, R = ModifierKeys::rightButtonModifier;
+        int64 tms = Time::currentTimeMillis();
+        auto send = [&](Point<float> pos, ModifierKeys mods) {
+            peer->handleMouseEvent(MouseInputSource::InputSourceType::mouse, pos, mods,
+                                   MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, tms);
+            tms += 30;
+        };
+        auto click = [&](Point<float> pos, ModifierKeys button) {
+            send(pos, ModifierKeys()); send(pos, button); send(pos, ModifierKeys()); pump();
+            PopupMenu::dismissAllActiveMenus(); pump();
+        };
+        int clicks = 0;
+        for (int pass = 0; pass < 2; ++pass)   // at 100% and at 70% window size
+        {
+            const int w = ed->getWidth(), h = ed->getHeight();
+            for (int y = 8; y < h; y += 23)
+                for (int x = 8; x < w; x += 29) { click({ (float)x, (float)y }, L); ++clicks; }
+            // drags (knobs, lane points) and double-clicks / right-clicks in the lane area
+            for (int x = 40; x < w; x += 61) {
+                const float y = (float)h * 0.7f;
+                send({ (float)x, y }, ModifierKeys()); send({ (float)x, y }, L);
+                for (int k = 1; k <= 6; ++k) send({ (float)x + k * 3.0f, y - k * 9.0f }, L);
+                send({ (float)x + 18, y - 54 }, ModifierKeys()); pump();
+            }
+            for (int x = 80; x < w * 2 / 3; x += 47) {
+                const Point<float> pos((float)x, (float)h * 0.3f);
+                click(pos, L); click(pos, L);   // double-click: add / remove points
+                click(pos, R);
+            }
+            ed->setSize(TailformEditor::W * 7 / 10, TailformEditor::H * 7 / 10); pump();
+        }
+        // preset browsing while the window is up
+        for (int i = 0; i < (int)p.factory().size(); ++i) { p.loadFactoryPreset(i); pump(); }
+        std::printf("click storm: %d clicks + drags, no crash\n", clicks);
+        ed->removeFromDesktop();
     }
 
     std::printf(failures == 0 ? "ALL TESTS PASSED\n" : "%d FAILURE(S)\n", failures);
