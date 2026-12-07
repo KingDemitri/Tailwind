@@ -377,6 +377,34 @@ int main(int argc, char** argv)
         CHECK(std::abs(e->getWidth() - TailformEditor::W * 8 / 10) <= 2, "window size not restored");
     }
 
+    // 13) editor automation (like pluginval): random values for every parameter from another thread
+    //     while the editor is open, the message loop runs, and audio is processed
+    {
+        TailformProcessor ap; ap.prepareToPlay(48000, 128);
+        ap.loadFactoryPreset(presetIndex(ap, "Shapeshifter"));
+        std::unique_ptr<AudioProcessorEditor> ed(ap.createEditor());
+        ed->addToDesktop(0); ed->setVisible(true);
+        std::atomic<bool> stop { false };
+        std::thread automator([&] {
+            Random r(1234);
+            auto& params = ap.getParameters();
+            AudioBuffer<float> buf(2, 128); MidiBuffer m; int k = 0;
+            while (!stop) {
+                for (int i = 0; i < 8; ++i) params[r.nextInt(params.size())]->setValueNotifyingHost(r.nextFloat());
+                m.clear();
+                if (k % 20 == 0) m.addEvent(MidiMessage::noteOn(1, 30 + r.nextInt(30), r.nextFloat()), 0);
+                if (k % 20 == 15) m.addEvent(MidiMessage::allNotesOff(1), 0);
+                ap.processBlock(buf, m); ++k;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+        for (int i = 0; i < 150; ++i) MessageManager::getInstance()->runDispatchLoopUntil(20);
+        stop = true; automator.join();
+        MessageManager::getInstance()->runDispatchLoopUntil(100);
+        ed->removeFromDesktop();
+        std::printf("  editor automation (random parameter changes from another thread for 3 s): no crash\n");
+    }
+
     // 5) click storm, with a fake DAW audio thread calling processBlock the whole time
     {
         TailformProcessor cp; cp.prepareToPlay(48000, 256);
