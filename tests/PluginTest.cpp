@@ -3,6 +3,7 @@
 #include "../source/PluginEditor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <chrono>
+#include <thread>
 #if JUCE_LINUX
  #include <dlfcn.h>
 // Headless X servers have no window manager, so some WM atoms JUCE expects don't exist yet.
@@ -66,7 +67,8 @@ static void writeWav(const File& f, const AudioBuffer<float>& b)
 {
     f.deleteFile();
     WavAudioFormat wav;
-    std::unique_ptr<AudioFormatWriter> w(wav.createWriterFor(new FileOutputStream(f), 48000, 2, 24, {}, 0));
+    std::unique_ptr<OutputStream> os = std::make_unique<FileOutputStream>(f);
+    auto w = wav.createWriterFor(os, AudioFormatWriterOptions{}.withSampleRate(48000).withNumChannels(2).withBitsPerSample(24));
     if (w) w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
 }
 
@@ -242,48 +244,217 @@ int main(int argc, char** argv)
             PNGImageFormat().writeImageToStream(img, os);
         }
     }
-    // 5) click storm: put the editor in a real window and send real mouse events everywhere
+    auto presetIndex = [](TailformProcessor& pr, const char* name) {
+        for (int i = 0; i < (int)pr.factory().size(); ++i) if (pr.factory()[(size_t)i].name == name) return i;
+        return 0;
+    };
+
+    // 9) scenes
     {
-        std::unique_ptr<AudioProcessorEditor> ed(p.createEditor());
+        { // every scene field must survive the trip through the plugin's knobs
+            TailformProcessor dp; const int pi = presetIndex(dp, "Shapeshifter"); dp.loadFactoryPreset(pi);
+            const auto want = tf::patchFromParams(dp.factory()[(size_t)pi].p), got = dp.currentPatch();
+            for (int f = 0; f < tf::SF_Count; ++f)
+                if (std::abs(want[f] - got[f]) > 1e-3f * std::max(1.0f, std::abs(want[f])))
+                    std::printf("    knob mismatch %s: preset %.4f, knob %.4f\n", tf::sceneFieldInfo(f).name, want[f], got[f]);
+        }
+        TailformProcessor sp; sp.prepareToPlay(48000, 512);
+        sp.loadFactoryPreset(presetIndex(sp, "Round Robin Rider"));
+        // round robin: each new note moves to the next scene
+        std::vector<float> positions;
+        for (int k = 0; k < 5; ++k) {
+            double c; run(sp, { {0.0, 36 + k, 0.9f}, {0.3, 36 + k, 0} }, 0.35, 256, c);
+            positions.push_back(sp.engine().uiScenePos.load());
+        }
+        std::printf("  round robin scene per note: %.2f %.2f %.2f %.2f %.2f (expect 0 1 2 3 0)\n", positions[0], positions[1], positions[2], positions[3], positions[4]);
+        const float expect[] = { 0, 1, 2, 3, 0 };
+        for (int k = 0; k < 5; ++k) CHECK(std::abs(positions[(size_t)k] - expect[k]) < 0.05f, "round robin did not step through scenes");
+        // the knobs follow the edit scene
+        const int tableA = (int)sp.apvts.getRawParameterValue(ids::table)->load();
+        sp.selectEditScene(1);
+        const int tableB = (int)sp.apvts.getRawParameterValue(ids::table)->load();
+        sp.apvts.getParameter(ids::detune)->setValueNotifyingHost(sp.apvts.getParameter(ids::detune)->convertTo0to1(33.0f));
+        sp.selectEditScene(0);
+        CHECK((int)sp.apvts.getRawParameterValue(ids::table)->load() == tableA, "scene A knobs not restored");
+        sp.selectEditScene(1);
+        CHECK(std::abs(sp.apvts.getRawParameterValue(ids::detune)->load() - 33.0f) < 0.1f, "edit to scene B lost after switching");
+        CHECK(tableA != tableB, "scenes A and B should differ in this preset");
+        // saved and reloaded with the project
+        MemoryBlock st; sp.getStateInformation(st);
+        TailformProcessor rp; rp.setStateInformation(st.getData(), (int)st.getSize());
+        CHECK(rp.getEditScene() == 1, "edit scene lost in state");
+        CHECK(std::abs(rp.apvts.getRawParameterValue(ids::detune)->load() - 33.0f) < 0.1f, "scene B value lost in state");
+        rp.selectEditScene(0);
+        CHECK((int)rp.apvts.getRawParameterValue(ids::table)->load() == tableA, "scene A lost in state");
+
+        // level match, verified through the real chain: hold a note on each scene and measure the body
+        auto spread = [&](bool matchOn) {
+            TailformProcessor lp; lp.prepareToPlay(48000, 512);
+            lp.loadFactoryPreset(presetIndex(lp, "Shapeshifter"));
+            auto lanes = lp.getLanes(); lanes[tf::LaneScene] = tf::Lane{ { 0, 0 } }; lp.setLanes(lanes);
+            auto set = [&](const String& id, float v) { auto* q = lp.apvts.getParameter(id); q->setValueNotifyingHost(q->convertTo0to1(v)); };
+            set(ids::subLevel, 0); set(ids::click, 0); set(ids::glue, 0); set(ids::levelMatch, matchOn ? 1.f : 0.f);
+            const int n = lp.getSceneCount();
+            float lo = 1e9f, hi = -1e9f;
+            for (int k = 0; k < n; ++k) {
+                set(ids::sceneMacro, (float)k / (float)(n - 1));
+                double c; auto out = run(lp, { {0.0, 36, 1.0f}, {0.46, 36, 0} }, 0.8, 256, c); // a fresh note per scene
+                // both channels, same window the level matcher uses (one channel alone swings with slow unison beating)
+                const float l = out.getRMSLevel(0, (int)(0.15 * 48000), (int)(0.3 * 48000)), r = out.getRMSLevel(1, (int)(0.15 * 48000), (int)(0.3 * 48000));
+                const float db = Decibels::gainToDecibels(std::sqrt(0.5f * (l * l + r * r)));
+                std::printf("    scene %c (match %s): %.2f dB\n", 'A' + k, matchOn ? "on" : "off", db);
+                lo = std::min(lo, db); hi = std::max(hi, db);
+            }
+            return hi - lo;
+        };
+        const float off = spread(false), on = spread(true);
+        std::printf("  scene loudness spread: %.1f dB without level match, %.1f dB with it\n", off, on);
+        CHECK(on < 1.5f, "level match does not even out scene loudness");
+    }
+
+    // 10) instant destroy: hosts create, load and delete instances within milliseconds
+    {
+        TailformProcessor src; src.loadFactoryPreset(presetIndex(src, "Shapeshifter"));
+        MemoryBlock st; src.getStateInformation(st);
+        const double rates[] = { 44100, 48000, 88200, 96000 };
+        for (int i = 0; i < 20; ++i) {
+            auto inst = std::make_unique<TailformProcessor>();
+            inst->setStateInformation(st.getData(), (int)st.getSize());
+            inst->prepareToPlay(rates[i % 4], 64 << (i % 4));
+            if (i % 3 == 0) { std::unique_ptr<AudioProcessorEditor> e(inst->createEditor()); }
+        }
+        MessageManager::getInstance()->runDispatchLoopUntil(300);
+        std::printf("  20 instant create/load/destroy cycles: ok\n");
+    }
+
+    // 11) the window opens at its saved size
+    {
+        TailformProcessor wp;
+        {
+            std::unique_ptr<AudioProcessorEditor> e(wp.createEditor());
+            CHECK(e->getWidth() == TailformEditor::W, "editor should open at 100% by default");
+            e->setSize(TailformEditor::W * 8 / 10, TailformEditor::H * 8 / 10);
+        }
+        MemoryBlock st; wp.getStateInformation(st);
+        TailformProcessor wq; wq.setStateInformation(st.getData(), (int)st.getSize());
+        std::unique_ptr<AudioProcessorEditor> e(wq.createEditor());
+        std::printf("  window reopened at %d x %d (saved at 80%%: %d)\n", e->getWidth(), e->getHeight(), TailformEditor::W * 8 / 10);
+        CHECK(std::abs(e->getWidth() - TailformEditor::W * 8 / 10) <= 2, "window size not restored");
+    }
+
+    // 5) click storm, with a fake DAW audio thread calling processBlock the whole time
+    {
+        TailformProcessor cp; cp.prepareToPlay(48000, 256);
+        cp.loadFactoryPreset(presetIndex(cp, "Shapeshifter"));
+        std::atomic<bool> stop { false };
+        std::thread audio([&] {
+            AudioBuffer<float> buf(2, 256); MidiBuffer m; int k = 0;
+            while (!stop) {
+                m.clear();
+                if (k % 40 == 0) m.addEvent(MidiMessage::noteOn(1, 36 + (k / 40) % 5, 0.9f), 0);
+                if (k % 40 == 30) m.addEvent(MidiMessage::noteOff(1, 36 + (k / 40) % 5), 0);
+                cp.processBlock(buf, m); ++k;
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        });
+        std::unique_ptr<AudioProcessorEditor> ed(cp.createEditor());
         ed->addToDesktop(0); // plain window: headless X servers have no window manager
         ed->setVisible(true);
-        auto* peer = ed->getPeer();
-        CHECK(peer != nullptr, "no window peer");
         auto pump = [] { MessageManager::getInstance()->runDispatchLoopUntil(15); };
-        const auto L = ModifierKeys::leftButtonModifier, R = ModifierKeys::rightButtonModifier;
+        const auto LB = ModifierKeys::leftButtonModifier, RB = ModifierKeys::rightButtonModifier;
         int64 tms = Time::currentTimeMillis();
-        auto send = [&](Point<float> pos, ModifierKeys mods) {
-            peer->handleMouseEvent(MouseInputSource::InputSourceType::mouse, pos, mods,
-                                   MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, tms);
+        auto send = [&](ComponentPeer* pr, Point<float> pos, ModifierKeys mods) {
+            pr->handleMouseEvent(MouseInputSource::InputSourceType::mouse, pos, mods,
+                                 MouseInputSource::defaultPressure, MouseInputSource::defaultOrientation, tms);
             tms += 30;
         };
-        auto click = [&](Point<float> pos, ModifierKeys button) {
-            send(pos, ModifierKeys()); send(pos, button); send(pos, ModifierKeys()); pump();
+        int popupClicks = 0;
+        auto handlePopups = [&](int before) {
+            pump();
+            auto& d = Desktop::getInstance();
+            if (d.getNumComponents() > before) {
+                if (auto* pop = d.getComponent(d.getNumComponents() - 1); pop != nullptr && pop->getPeer() != nullptr) {
+                    const auto c = pop->getLocalBounds().getCentre().toFloat();
+                    send(pop->getPeer(), c, ModifierKeys()); send(pop->getPeer(), c, LB); send(pop->getPeer(), c, ModifierKeys());
+                    ++popupClicks; pump();
+                }
+            }
             PopupMenu::dismissAllActiveMenus(); pump();
         };
+        auto click = [&](Point<float> pos, ModifierKeys button) {
+            auto* peer = ed->getPeer();
+            const int before = Desktop::getInstance().getNumComponents();
+            send(peer, pos, ModifierKeys()); send(peer, pos, button); send(peer, pos, ModifierKeys());
+            handlePopups(before);
+        };
+        // find controls by what they show
+        std::function<void(Component*, std::function<void(Component*)>)> walk = [&](Component* c, std::function<void(Component*)> fn) {
+            fn(c); for (auto* ch : c->getChildren()) walk(ch, fn);
+        };
+        auto rectOf = [&](Component* c) { return ed->getLocalArea(c, c->getLocalBounds()).toFloat(); };
+        TextButton* gritTab = nullptr; Slider* punch = nullptr; ComboBox* modeBox = nullptr;
+        std::vector<Rectangle<float>> skip, tabs;
+        walk(ed.get(), [&](Component* c) {
+            if (auto* b = dynamic_cast<TextButton*>(c)) {
+                const auto t = b->getButtonText();
+                if (t == "GRIT" && b->getRadioGroupId() == 77) gritTab = b;
+                if (b->getRadioGroupId() == 77) tabs.push_back(rectOf(b));
+                if (t == "IMPORT" || t == "SAVE") skip.push_back(rectOf(b).expanded(2)); // open OS file dialogs
+            }
+            if (auto* k = dynamic_cast<Knob*>(c)) if (k->name.getText() == "PUNCH") punch = &k->slider;
+            if (auto* cb = dynamic_cast<ChoiceBox*>(c)) if (cb->name.getText() == "MODE") modeBox = &cb->box;
+        });
+        CHECK(gritTab && punch && modeBox, "could not find controls to test");
+        if (gritTab && punch && modeBox) {
+            // prove that clicks actually land
+            click(rectOf(gritTab).getCentre(), LB);
+            CHECK(gritTab->getToggleState(), "click on the GRIT tab did not switch it");
+            const float before = cp.apvts.getRawParameterValue(ids::punch)->load();
+            const auto pc = rectOf(punch).getCentre();
+            send(ed->getPeer(), pc, ModifierKeys()); send(ed->getPeer(), pc, LB);
+            for (int k = 1; k <= 8; ++k) send(ed->getPeer(), pc.translated(0, -8.0f * k), LB);
+            send(ed->getPeer(), pc.translated(0, -64), ModifierKeys()); pump();
+            CHECK(std::abs(cp.apvts.getRawParameterValue(ids::punch)->load() - before) > 0.5f, "dragging the Punch knob did not change it");
+            const int popupsBefore = popupClicks;
+            click(rectOf(modeBox).getCentre(), LB);
+            CHECK(popupClicks > popupsBefore, "clicking a dropdown did not open its menu");
+        }
         int clicks = 0;
-        for (int pass = 0; pass < 2; ++pass)   // at 100% and at 70% window size
-        {
+        for (int pass = 0; pass < 2; ++pass) {   // at 100% and at 70% window size
+            const float sc = (float)ed->getWidth() / (float)TailformEditor::W;
+            auto scaled = [&](Rectangle<float> r) { return r; };
+            std::vector<Point<float>> deferred;
             const int w = ed->getWidth(), h = ed->getHeight();
             for (int y = 8; y < h; y += 23)
-                for (int x = 8; x < w; x += 29) { click({ (float)x, (float)y }, L); ++clicks; }
-            // drags (knobs, lane points) and double-clicks / right-clicks in the lane area
-            for (int x = 40; x < w; x += 61) {
-                const float y = (float)h * 0.7f;
-                send({ (float)x, y }, ModifierKeys()); send({ (float)x, y }, L);
-                for (int k = 1; k <= 6; ++k) send({ (float)x + k * 3.0f, y - k * 9.0f }, L);
-                send({ (float)x + 18, y - 54 }, ModifierKeys()); pump();
+                for (int x = 8; x < w; x += 29) {
+                    const Point<float> pt((float)x, (float)y);
+                    bool skipIt = false; for (auto& r : skip) skipIt |= scaled(r).contains(pt);
+                    if (skipIt) continue;
+                    bool isTab = false; for (auto& r : tabs) isTab |= r.contains(pt);
+                    if (isTab) { deferred.push_back(pt); continue; } // tabs last, or the sweep skips other pages
+                    click(pt, LB); ++clicks;
+                }
+            for (int x = 40; x < w; x += 61) {          // drags across knobs and curves
+                const float y = (float)h * 0.72f;
+                send(ed->getPeer(), { (float)x, y }, ModifierKeys()); send(ed->getPeer(), { (float)x, y }, LB);
+                for (int k = 1; k <= 6; ++k) send(ed->getPeer(), { (float)x + k * 3.0f, y - k * 9.0f }, LB);
+                send(ed->getPeer(), { (float)x + 18, y - 54 }, ModifierKeys()); pump();
             }
-            for (int x = 80; x < w * 2 / 3; x += 47) {
-                const Point<float> pos((float)x, (float)h * 0.3f);
-                click(pos, L); click(pos, L);   // double-click: add / remove points
-                click(pos, R);
+            for (int x = 80; x < w * 2 / 3; x += 47) {  // double-clicks and right-clicks in the curve editor
+                const Point<float> pos((float)x, (float)h * 0.28f);
+                click(pos, LB); click(pos, LB); click(pos, RB);
             }
+            for (auto& pt : deferred) { click(pt, LB); ++clicks; }
             ed->setSize(TailformEditor::W * 7 / 10, TailformEditor::H * 7 / 10); pump();
+            // rects were measured at the old size: rescale them for the next pass
+            const float k = (float)ed->getWidth() / ((float)TailformEditor::W * sc);
+            for (auto& r : skip) r = r.transformedBy(AffineTransform::scale(k));
+            for (auto& r : tabs) r = r.transformedBy(AffineTransform::scale(k));
         }
-        // preset browsing while the window is up
-        for (int i = 0; i < (int)p.factory().size(); ++i) { p.loadFactoryPreset(i); pump(); }
-        std::printf("click storm: %d clicks + drags, no crash\n", clicks);
+        for (int i = 0; i < (int)cp.factory().size(); ++i) { cp.loadFactoryPreset(i); pump(); }
+        stop = true; audio.join();
+        std::printf("click storm: %d clicks + drags, %d clicks inside opened menus, audio thread running, no crash\n", clicks, popupClicks);
+        CHECK(popupClicks > 3, "menus never opened during the storm");
         ed->removeFromDesktop();
     }
 

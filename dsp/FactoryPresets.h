@@ -163,6 +163,68 @@ inline std::vector<FactoryPreset> factoryPresets()
     { Params q = slide; q.table = 0; q.morph = Lane{ {0, 0.2f}, {1.6f, 0.7f, -1} }; q.filterHz = Lane{ {0, 250}, {1.6f, 150, -1} };
       add("SLIDES & FORMANT", "Slide Grit", q); }
 
+    // ---------------- MOVEMENT (scenes) ----------------
+    // A scene changes the body + its grit/filter; the sub, pitch and amp stay the shared foundation.
+    auto scene = [](const Params& base, auto change) { Params q = base; change(q); return patchFromParams(q); };
+    {
+        Params p; // four timbres, morphing continuously over 2 bars, locked to the song
+        p.table = 0; p.morph = Lane{ {0, 0.45f} }; p.punchSemis = 7; p.punchTime = 0.06f;
+        p.drive = Lane{ {0, 0.3f} }; p.bite = 0.4f; p.toneLevel = 0.55f; p.unison = 3; p.detuneCents = 7; p.width = 0.7f;
+        p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 350} }; p.filterQ = 4; p.filterGain = 2;
+        p.sustain = 0.85f; p.decay = 2.5f; p.release = 0.2f; p.glue = 0.4f;
+        p.sceneCount = 4;
+        p.scenes[1] = scene(p, [](Params& q) { q.table = 3; q.morphOffset = 0.25f; q.filterMode = FilterMode::Comb; q.combFb = 0.55f; q.filterOffsetOct = -0.8f; });
+        p.scenes[2] = scene(p, [](Params& q) { q.table = 8; q.morphOffset = 0.3f; q.filterQ = 9; q.filterGain = 3.5f; q.filterOffsetOct = 1.2f; });
+        p.scenes[3] = scene(p, [](Params& q) { q.table = 7; q.morphOffset = 0.4f; q.driveAmount = 0.6f; q.filterOffsetOct = 0.6f; });
+        p.sceneLane = Lane{ {0, 0}, {4, 1, -1}, {8, 0, 1} }; p.sceneLane.loop = true; p.sceneLane.sync = true; p.sceneLane.freeRun = true;
+        add("MOVEMENT", "Shapeshifter", p);
+    }
+    {
+        Params p; // every note is the next sound; legato notes morph into it
+        p.table = 5; p.morph = Lane{ {0, 0.6f}, {0.25f, 0.3f, 1} }; p.punchSemis = 7; p.punchTime = 0.12f;
+        p.drive = Lane{ {0, 0.35f} }; p.bite = 0.5f; p.toneLevel = 0.6f; p.unison = 3; p.detuneCents = 9; p.width = 0.8f;
+        p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 600}, {0.3f, 300, 1} }; p.filterQ = 3; p.filterGain = 2;
+        p.sustain = 0.8f; p.decay = 1.5f; p.release = 0.08f; p.glue = 0.5f; p.glideTime = 0.05f;
+        p.sceneCount = 4; p.sceneNoteMode = SceneNoteMode::RoundRobin; p.sceneGlide = 0.03f;
+        p.scenes[1] = scene(p, [](Params& q) { q.table = 6; q.unison = 5; q.detuneCents = 16; q.width = 1; q.filterOffsetOct = 0.7f; });
+        p.scenes[2] = scene(p, [](Params& q) { q.table = 2; q.morphOffset = 0.2f; q.driveAmount = 1.3f; q.filterMode = FilterMode::Comb; q.combFb = 0.5f; });
+        p.scenes[3] = scene(p, [](Params& q) { q.table = 4; q.morphOffset = 0.2f; q.filterQ = 8; q.filterGain = 3; q.filterOffsetOct = -0.5f; });
+        add("MOVEMENT", "Round Robin Rider", p);
+    }
+    {
+        Params p; // Reflex-style: most notes swoop down ~7 semitones over ~125 ms; three sounds take turns
+        p.table = 0; p.morph = Lane{ {0, 0.7f} }; p.punchSemis = 8; p.punchTime = 0.11f; p.punchOnLegato = true;
+        p.drive = Lane{ {0, 0.25f} }; p.bite = 0.3f; p.toneLevel = 0.6f; p.unison = 1;
+        p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 900}, {0.25f, 400, 1} }; p.filterQ = 3; p.filterGain = 2.5f;
+        p.sustain = 0.75f; p.decay = 1.2f; p.release = 0.06f; p.glue = 0.55f; p.monoBelow = 150;
+        p.sceneCount = 3; p.sceneNoteMode = SceneNoteMode::RoundRobin; p.sceneGlide = 0.02f;
+        p.scenes[1] = scene(p, [](Params& q) { q.table = 1; q.unison = 3; q.detuneCents = 10; q.width = 0.9f; q.filterOffsetOct = 0.5f; });
+        p.scenes[2] = scene(p, [](Params& q) { q.table = 8; q.morphOffset = -0.3f; q.filterMode = FilterMode::PeakComb; q.combFb = 0.4f; q.filterQ = 6; });
+        add("MOVEMENT", "Reflex Swoops", p);
+    }
+    {
+        Params p; // play softer for clean, harder for torn
+        p.table = 0; p.morph = Lane{ {0, 0.2f} }; p.punchSemis = 9; p.punchTime = 0.05f; p.velSens = 0.3f;
+        p.drive = Lane{ {0, 0.1f} }; p.bite = 0.3f; p.toneLevel = 0.5f; p.unison = 1; p.filterMode = FilterMode::Off;
+        p.sustain = 0.7f; p.decay = 2.0f; p.release = 0.12f; p.glue = 0.35f;
+        p.sceneCount = 3; p.sceneNoteMode = SceneNoteMode::Velocity;
+        p.scenes[1] = scene(p, [](Params& q) { q.table = 1; q.morphOffset = 0.4f; q.driveAmount = 2; q.unison = 3; q.width = 0.6f; });
+        p.scenes[2] = scene(p, [](Params& q) { q.table = 2; q.morphOffset = 0.6f; q.driveAmount = 2; q.bite = 1; q.unison = 3; q.width = 0.8f;
+                                               q.filterMode = FilterMode::Peak; q.filterQ = 4; q.filterGain = 3; });
+        p.filterHz = Lane{ {0, 700} };
+        add("MOVEMENT", "Velocity Shifter", p);
+    }
+    {
+        Params p; // swoops UP into notes
+        p.table = 4; p.morph = Lane{ {0, 0.1f}, {0.3f, 0.6f, -1} }; p.punchSemis = -7; p.punchTime = 0.07f;
+        p.drive = Lane{ {0, 0.3f} }; p.bite = 0.2f; p.toneLevel = 0.55f; p.unison = 3; p.detuneCents = 8; p.width = 0.8f;
+        p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 250}, {0.3f, 800, -1} }; p.filterQ = 5; p.filterGain = 2.5f;
+        p.sustain = 0.8f; p.decay = 2.0f; p.release = 0.1f; p.glue = 0.45f;
+        p.sceneCount = 2; p.sceneNoteMode = SceneNoteMode::RoundRobin;
+        p.scenes[1] = scene(p, [](Params& q) { q.table = 7; q.morphOffset = 0.3f; q.filterOffsetOct = 0.5f; });
+        add("MOVEMENT", "Scoop Up", p);
+    }
+
     return v;
 }
 

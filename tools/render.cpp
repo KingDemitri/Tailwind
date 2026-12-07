@@ -48,6 +48,15 @@ static std::vector<Note> pattern(const std::string& cat, const std::string& name
     if (cat == "SLIDES & FORMANT")
         return { {0, 2.2f, 24, 1}, {2, 2, 36, 1}, {4, 1.2f, 31, 1}, {5, 3, 34, 1},
                  {8, 2.2f, 24, 1}, {10, 1.2f, 29, 1}, {11, 1, 31, 1}, {11.9f, 4, 36, 1} };
+    if (cat == "MOVEMENT" && name == "Shapeshifter")
+        return { {0, 4, 26, 1}, {4, 4, 26, 1}, {8, 2, 29, 1}, {10, 6, 24, 1} };
+    if (cat == "MOVEMENT") { // varied velocities, some legato overlaps
+        std::vector<Note> s;
+        float pat[][4] = { {0,0.9f,26,1.0f},{1,0.4f,26,0.5f},{1.5f,0.9f,29,0.8f},{2.5f,1.1f,26,1.0f},{3.5f,0.6f,31,0.6f},
+                           {4,0.9f,24,0.9f},{5,0.4f,24,0.4f},{5.5f,1.0f,26,1.0f},{6.4f,1.6f,29,0.7f} };
+        for (int rep = 0; rep < 2; ++rep) for (auto& n : pat) s.push_back({ rep * 8 + n[0], n[1], (int)n[2], n[3] });
+        return s;
+    }
     // long held notes for everything tail-oriented
     return { {0, 8, 26, 1}, {10, 8, 24, 1}, {20, 4, 22, 1}, {24, 4, 29, 1} };
 }
@@ -60,7 +69,10 @@ int main(int argc, char** argv)
     for (auto& fp : factoryPresets()) {
         ++idx;
         const auto seq = pattern(fp.category, fp.name);
-        Engine e; e.p = fp.p; e.prepare((float)sr); e.setTransport(140.0, false, 0.0);
+        Params prm = fp.p;
+        prm.scenes[0] = patchFromParams(fp.p); prm.editScene = 0;
+        if (prm.sceneCount > 1) computeSceneGains(prm);
+        Engine e; e.p = prm; e.prepare((float)sr); e.setTransport(140.0, false, 0.0);
         const float spb = 60.0f / 140.0f;
         float endT = 0; for (auto& n : seq) endT = std::max(endT, (n.start + n.len) * spb);
         const int total = (int)((endT + 1.5f) * sr);
@@ -85,7 +97,7 @@ int main(int argc, char** argv)
         const float g = 0.891f / pk; // normalise to -1 dBFS
         for (int i = 0; i < total; ++i) { L[i] *= g; R[i] *= g; }
         std::string fname = fp.name; for (auto& c : fname) if (c == ' ') c = '_';
-        char num[8]; std::snprintf(num, sizeof num, "%02d_", idx);
+        char num[16]; std::snprintf(num, sizeof num, "%02d_", idx);
         writeWav(outDir + "/" + num + fname + ".wav", L, R, sr);
         std::printf("%-22s %.1fs  raw peak %.2f\n", fp.name.c_str(), total / (float)sr, pk);
     }

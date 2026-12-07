@@ -295,16 +295,16 @@ void LaneEditor::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop(40).reduced(10, 6);
-    for (int i = 0; i < tf::NumLanes; ++i) tabs[i].setBounds(top.removeFromLeft(106).reduced(2, 0));
+    for (int i = 0; i < tf::NumLanes; ++i) tabs[i].setBounds(top.removeFromLeft(90).reduced(2, 0));
     top.removeFromLeft(8);
-    loopBtn.setBounds(top.removeFromLeft(60).reduced(2, 1));
-    syncBtn.setBounds(top.removeFromLeft(60).reduced(2, 1));
-    freeBtn.setBounds(top.removeFromLeft(60).reduced(2, 1));
-    clearBtn.setBounds(top.removeFromLeft(58).reduced(3, 0));
+    loopBtn.setBounds(top.removeFromLeft(56).reduced(2, 1));
+    syncBtn.setBounds(top.removeFromLeft(56).reduced(2, 1));
+    freeBtn.setBounds(top.removeFromLeft(56).reduced(2, 1));
+    clearBtn.setBounds(top.removeFromLeft(54).reduced(3, 0));
     viewBox.setBounds(top.removeFromRight(84));
     auto bottom = r.removeFromBottom(22);
     hint.setBounds(bottom.reduced(10, 0));
-    graph = r.toFloat().reduced(10, 6).withTrimmedLeft(42).withTrimmedBottom(16);
+    graph = r.toFloat().reduced(10, 6).withTrimmedLeft(48).withTrimmedBottom(16);
 }
 
 Point<float> LaneEditor::handlePos(int i) const
@@ -343,17 +343,21 @@ void LaneEditor::paint(Graphics& g)
     // value grid
     g.setFont(pal::font(11.0f));
     std::vector<float> gridV;
+    const int nScenes = proc.getSceneCount();
     if (cur == tf::LaneFilter) gridV = { 50, 100, 200, 500, 1000, 2000, 5000 };
     else if (cur == tf::LaneDrift) gridV = { -12, -6, 0, 6, 12 };
+    else if (cur == tf::LaneScene && nScenes > 1) for (int k = 0; k < nScenes; ++k) gridV.push_back((float)k / (float)(nScenes - 1));
     else gridV = { 0, 0.25f, 0.5f, 0.75f, 1.0f };
     for (float v : gridV) {
         const float y = toY(cur, v);
         g.setColour(pal::border.withAlpha(v == 0 && cur == tf::LaneDrift ? 0.9f : 0.5f));
         g.drawHorizontalLine((int)y, graph.getX(), graph.getRight());
         String s = cur == tf::LaneFilter ? (v >= 1000 ? String(v / 1000, 0) + "k" : String((int)v))
-                 : cur == tf::LaneDrift ? (v > 0 ? "+" : "") + String((int)v) : String(v, 2);
+                 : cur == tf::LaneDrift ? (v > 0 ? "+" : "") + String((int)v)
+                 : (cur == tf::LaneScene && nScenes > 1) ? "scene " + String::charToString((juce_wchar)('A' + roundToInt(v * (float)(nScenes - 1))))
+                 : String(v, 2);
         g.setColour(pal::dim);
-        g.drawText(s, (int)graph.getX() - 44, (int)y - 7, 38, 14, Justification::right);
+        g.drawText(s, (int)graph.getX() - 50, (int)y - 7, 46, 14, Justification::right);
     }
     // time grid: seconds, or bars.beats with 1/16 lines when synced
     const float VL = viewLen();
@@ -479,13 +483,16 @@ void LaneEditor::mouseDown(const MouseEvent& e)
         m.addItem(1, "Loop from this point", hp < (int)lane().pts.size() - 1);
         m.addItem(2, "Reset curve", hp > 0);
         m.addItem(3, "Delete point", hp > 0);
-        m.showMenuAsync(PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, hp](int r) {
-            auto& l = lane();
+        m.showMenuAsync(PopupMenu::Options().withTargetComponent(this).withMousePosition(),
+                        [safe = Component::SafePointer<LaneEditor>(this), hp](int r) {
+            if (safe == nullptr || r == 0) return; // editor closed while the menu was open
+            auto* self = safe.getComponent();
+            auto& l = self->lane();
             if (hp >= (int)l.pts.size()) return;
-            if (r == 1) { l.loopStart = hp; l.loop = true; updateLoopButton(); }
+            if (r == 1) { l.loopStart = hp; l.loop = true; self->updateLoopButton(); }
             if (r == 2) l.pts[(size_t)hp].curve = 0;
             if (r == 3) { l.pts.erase(l.pts.begin() + hp); if (l.loopStart >= hp && l.loopStart > 0) --l.loopStart; }
-            if (r > 0) commit();
+            self->commit();
         });
         return;
     }
@@ -569,9 +576,10 @@ void WaveView::filesDropped(const StringArray& files, int, int)
 void WaveView::browse()
 {
     chooser = std::make_unique<FileChooser>("Import a wavetable or sample", File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
-    chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this](const FileChooser& fc) {
+    chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                         [safe = Component::SafePointer<WaveView>(this)](const FileChooser& fc) {
         const auto f = fc.getResult();
-        if (f.existsAsFile()) importFile(f);
+        if (safe != nullptr && f.existsAsFile()) safe->importFile(f);
     });
 }
 
@@ -664,6 +672,81 @@ void WaveView::paint(Graphics& g)
     }
 }
 
+// ============================================================ scene strip
+SceneStrip::SceneStrip(TailformProcessor& p, AudioProcessorValueTreeState& s)
+    : proc(p), count(s, ids::sceneCount, "Scenes"), mode(s, ids::sceneMode, "Per note"),
+      macro(s, ids::sceneMacro, "Scene"), glide(s, ids::sceneGlide, "Glide"), match(s, ids::levelMatch, "LEVEL MATCH")
+{
+    for (int i = 0; i < tf::MaxScenes; ++i) {
+        sceneBtn[i].setButtonText(String::charToString((juce_wchar)('A' + i)));
+        sceneBtn[i].onClick = [this, i] { proc.selectEditScene(i); tick(); };
+        sceneBtn[i].setTooltip("Edit scene " + sceneBtn[i].getButtonText() + " (the BODY, GRIT and MOTION FILTER knobs)");
+        addAndMakeVisible(sceneBtn[i]);
+    }
+    for (auto* c : std::initializer_list<Component*> { &count, &mode, &macro, &glide, &match, &copyBtn, &pasteBtn, &hint }) addAndMakeVisible(c);
+    copyBtn.onClick = [this] { proc.copyScene(); };
+    pasteBtn.onClick = [this] { proc.pasteScene(); };
+    copyBtn.setTooltip("Copy this scene's sound"); pasteBtn.setTooltip("Paste a copied sound into this scene");
+    hint.setText("A scene = the BODY, GRIT and FILTER settings.\nSub, pitch and amp are shared by all scenes.", dontSendNotification);
+    hint.setFont(pal::font(11.5f)); hint.setColour(Label::textColourId, pal::dim);
+}
+
+void SceneStrip::tick()
+{
+    const int edit = proc.getEditScene(), n = proc.getSceneCount();
+    const float pos = proc.engine().uiNoteTime.load() >= 0 ? proc.engine().uiScenePos.load() : -1.0f;
+    if (edit != shownEdit || n != shownCount) {
+        shownEdit = edit; shownCount = n;
+        for (int i = 0; i < tf::MaxScenes; ++i) {
+            sceneBtn[i].setToggleState(i == edit, dontSendNotification);
+            sceneBtn[i].setEnabled(i < n);
+            sceneBtn[i].setAlpha(i < n ? 1.0f : 0.3f);
+        }
+        repaint();
+    }
+    if (std::abs(pos - shownPos) > 0.005f) { shownPos = pos; repaint(); }
+}
+
+void SceneStrip::paint(Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(pal::panel); g.fillRoundedRectangle(r, 8.0f);
+    g.setColour(pal::border); g.drawRoundedRectangle(r, 8.0f, 1.0f);
+    g.setColour(pal::accent); g.setFont(pal::font(13.0f, true));
+    g.drawText("SCENES", 14, 8, 80, 18, Justification::left);
+    g.setColour(pal::dim); g.setFont(pal::font(11.5f));
+    g.drawText("editing " + String::charToString((juce_wchar)('A' + shownEdit)), 14, 28, 80, 16, Justification::left);
+    // live position marker under the scene buttons
+    if (shownPos >= 0 && shownCount > 1) {
+        const auto a = sceneBtn[0].getBounds().toFloat(), b = sceneBtn[shownCount - 1].getBounds().toFloat();
+        const float x = a.getCentreX() + (b.getCentreX() - a.getCentreX()) * shownPos / (float)(shownCount - 1);
+        const float y = a.getBottom() + 6;
+        g.setColour(pal::lane(tf::LaneScene).withAlpha(0.35f));
+        g.fillRoundedRectangle(a.getCentreX(), y + 1, b.getCentreX() - a.getCentreX(), 3, 1.5f);
+        g.setColour(pal::lane(tf::LaneScene)); g.fillEllipse(x - 5, y - 2, 10, 10);
+    }
+}
+
+void SceneStrip::resized()
+{
+    auto r = getLocalBounds().reduced(10, 6);
+    r.removeFromLeft(86);
+    auto btns = r.removeFromLeft(8 * 44);
+    for (int i = 0; i < tf::MaxScenes; ++i) sceneBtn[i].setBounds(btns.getX() + i * 44 + 2, btns.getY() + 10, 40, 34);
+    r.removeFromLeft(14);
+    count.setBounds(r.removeFromLeft(76));
+    mode.setBounds(r.removeFromLeft(140));
+    macro.setBounds(r.removeFromLeft(70));
+    glide.setBounds(r.removeFromLeft(70));
+    r.removeFromLeft(8);
+    auto col = r.removeFromLeft(124);
+    match.setBounds(col.removeFromTop(col.getHeight() / 2).reduced(0, 3));
+    copyBtn.setBounds(col.removeFromLeft(60).reduced(2, 4));
+    pasteBtn.setBounds(col.reduced(2, 4));
+    r.removeFromLeft(10);
+    hint.setBounds(r);
+}
+
 // ============================================================ preset bar
 PresetBar::PresetBar(TailformProcessor& p) : proc(p)
 {
@@ -714,10 +797,13 @@ void PresetBar::showMenu()
     root.addItem(2, "Init");
     root.addItem(3, "Open preset folder");
     root.showMenuAsync(PopupMenu::Options().withTargetComponent(&nameBtn).withMinimumWidth(nameBtn.getWidth()),
-        [this, files](int r) {
+        [safe = Component::SafePointer<PresetBar>(this), files](int r) {
+            if (safe == nullptr || r == 0) return;
+            auto* self = safe.getComponent();
+            auto& proc = self->proc;
             if (r >= 5000) { if (r - 5000 < files.size()) proc.loadUserPreset(files[r - 5000]); }
             else if (r >= 1000) proc.loadFactoryPreset(r - 1000);
-            else if (r == 1) saveAs();
+            else if (r == 1) self->saveAs();
             else if (r == 2) proc.initPreset();
             else if (r == 3) TailformProcessor::userPresetFolder().startAsProcess();
         });
@@ -728,11 +814,11 @@ void PresetBar::saveAs()
     chooser = std::make_unique<FileChooser>("Save Tailform preset",
         TailformProcessor::userPresetFolder().getChildFile(proc.presetName + ".tfpreset"), "*.tfpreset");
     chooser->launchAsync(FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
-        [this](const FileChooser& fc) {
+        [safe = Component::SafePointer<PresetBar>(this)](const FileChooser& fc) {
             auto f = fc.getResult();
-            if (f == File()) return;
-            proc.saveUserPreset(f.withFileExtension("tfpreset"));
-            ++proc.stateVersion;
+            if (safe == nullptr || f == File()) return;
+            safe->proc.saveUserPreset(f.withFileExtension("tfpreset"));
+            ++safe->proc.stateVersion;
         });
 }
 
@@ -765,13 +851,15 @@ Knob& TailformEditor::knob(const String& id, const String& label, bool bipolar)
 }
 
 TailformEditor::TailformEditor(TailformProcessor& p)
-    : AudioProcessorEditor(&p), proc(p), presetBar(p), laneEditor(p), waveView(p)
+    : AudioProcessorEditor(&p), proc(p), presetBar(p), laneEditor(p), waveView(p), sceneStrip(p, p.apvts)
 {
+    const float savedScale = jlimit(0.6f, 1.6f, proc.editorScale.load()); // read before setResizable() can resize us
     content.setLookAndFeel(&look);
     addAndMakeVisible(content);
     content.addAndMakeVisible(presetBar);
     content.addAndMakeVisible(laneEditor);
     content.addAndMakeVisible(waveView);
+    content.addAndMakeVisible(sceneStrip);
 
     const int K = 66;
     auto mkPanel = [&](const String& t, std::vector<Panel*>& row) { panels.push_back(std::make_unique<Panel>(t)); row.push_back(panels.back().get()); content.addAndMakeVisible(*panels.back()); return panels.back().get(); };
@@ -791,7 +879,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     sub->add(knob(ids::subDrive, "Drive"), K);
     sub->add(choice(ids::subOct, "Octave"), 80);
 
-    auto* tone = mkPanel("TONE LAYER", row1);
+    auto* tone = mkPanel("BODY", row1);
     tone->add(knob(ids::toneLevel, "Level"), K);
     tone->add(knob(ids::morphOffset, "Morph Off", true), K);
     tone->add(knob(ids::toneLowCut, "Low Cut"), K);
@@ -829,6 +917,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     presetBar.setBounds(0, 0, W, 58);
     laneEditor.setBounds(14, 64, 800, 360);
     waveView.setBounds(824, 64, W - 838, 360);
+    sceneStrip.setBounds(14, 432, W - 28, 82);
     auto layoutRow = [&](std::vector<Panel*>& row, int y, int h) {
         int pref = 0; for (auto* pn : row) pref += pn->preferredWidth();
         const int gap = 10, avail = W - 28 - gap * ((int)row.size() - 1);
@@ -839,13 +928,14 @@ TailformEditor::TailformEditor(TailformProcessor& p)
             row[i]->setBounds(x, y, w, h); x += w + gap;
         }
     };
-    layoutRow(row1, 434, 182);
-    layoutRow(row2, 624, 182);
+    layoutRow(row1, 522, 182);
+    layoutRow(row2, 712, 182);
 
     setResizable(true, true);
     getConstrainer()->setFixedAspectRatio((double)W / H);
     setResizeLimits(W * 6 / 10, H * 6 / 10, W * 16 / 10, H * 16 / 10);
-    setSize(W, H);
+    setSize(roundToInt(W * savedScale), roundToInt(H * savedScale));
+    sizeReady = true;
     startTimerHz(30);
 }
 
@@ -859,7 +949,9 @@ void TailformEditor::paint(Graphics& g) { g.fillAll(pal::bg); }
 
 void TailformEditor::resized()
 {
-    content.setTransform(AffineTransform::scale((float)getWidth() / (float)W));
+    const float scale = (float)getWidth() / (float)W;
+    content.setTransform(AffineTransform::scale(scale));
+    if (sizeReady) proc.editorScale = scale;
 }
 
 void TailformEditor::timerCallback()
@@ -868,6 +960,7 @@ void TailformEditor::timerCallback()
     if (v != seenVersion) { seenVersion = v; laneEditor.syncFromProcessor(); presetBar.refresh(); }
     laneEditor.tick();
     waveView.tick();
+    sceneStrip.tick();
 }
 
 AudioProcessorEditor* TailformProcessor::createEditor() { return new TailformEditor(*this); }

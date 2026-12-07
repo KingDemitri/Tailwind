@@ -16,15 +16,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
-            libxext-dev libxrender-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev xvfb
+            libxext-dev libxrender-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev xvfb openbox unzip
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAILFORM_BUILD_TESTS=ON
-      - name: Build test app
-        run: cmake --build build --target TailformTest -j4
+      - name: Build test app + VST3
+        run: cmake --build build --target TailformTest Tailform_VST3 -j4
       - name: Run tests
         run: |
           mkdir -p testout
           xvfb-run -a build/TailformTest_artefacts/Release/TailformTest "$PWD/testout"
+      - name: "pluginval (strictness 10, several seeds)"
+        run: |
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+          unzip -o -q pv.zip && chmod +x pluginval
+          for seed in 1 42 9001; do
+            echo "=== seed $seed"
+            xvfb-run -a sh -c "openbox & sleep 1; ./pluginval --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 900000 --validate build/Tailform_artefacts/Release/VST3/Tailform.vst3" || exit 1
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -39,6 +47,16 @@ jobs:
         run: cmake -B build -A x64
       - name: Build VST3
         run: cmake --build build --config Release --target Tailform_VST3 --parallel
+      - name: "pluginval (strictness 10, several seeds)"
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
+          Expand-Archive pv.zip -DestinationPath pv -Force
+          foreach ($seed in 1, 42, 9001) {
+            Write-Host "=== seed $seed"
+            & .\pv\pluginval.exe --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 900000 --validate "build\Tailform_artefacts\Release\VST3\Tailform.vst3"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
       - name: Collect
         shell: pwsh
         run: |

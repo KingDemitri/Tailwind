@@ -10,19 +10,20 @@ struct LaneInfo { const char* name; float lo, hi, def; bool logScale; const char
 inline const LaneInfo& laneInfo(int i)
 {
     static const LaneInfo info[tf::NumLanes] = {
-        { "PITCH DRIFT", -12.0f, 12.0f, 0.0f, false, "st" },
-        { "MORPH",        0.0f,  1.0f,  0.3f, false, "" },
-        { "GRIT",         0.0f,  1.0f,  0.2f, false, "" },
-        { "FILTER",      20.0f, 5000.0f, 400.0f, true, "Hz" },
+        { "PITCH",  -12.0f, 12.0f, 0.0f, false, "st" },
+        { "MORPH",    0.0f,  1.0f,  0.3f, false, "" },
+        { "GRIT",     0.0f,  1.0f,  0.2f, false, "" },
+        { "FILTER",  20.0f, 5000.0f, 400.0f, true, "Hz" },
+        { "SCENE",    0.0f,  1.0f,  0.0f, false, "" },
     };
     return info[i];
 }
 
-class TailformProcessor : public juce::AudioProcessor
+class TailformProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     TailformProcessor();
-    ~TailformProcessor() override = default;
+    ~TailformProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -60,6 +61,15 @@ public:
     bool loadUserPreset(const juce::File& f);
     static juce::File userPresetFolder();
 
+    // ---- scenes (message thread). The knobs always show the edit scene.
+    int getEditScene() const { return editScene.load(); }
+    int getSceneCount() const;
+    void selectEditScene(int index);
+    void copyScene();
+    void pasteScene();
+    bool hasSceneClipboard() const { return clipboardValid; }
+    tf::ScenePatch currentPatch() const;   // the knobs' current values as a scene
+
     // ---- custom wavetable (message thread)
     bool importWavetableFile(const juce::File& f, juce::String& message);
     void setCustomFrames(std::vector<std::vector<float>> frames, const juce::String& name);
@@ -70,6 +80,7 @@ public:
     juce::String presetName { "Init" };
     int factoryIndex = -1;
     std::atomic<int> stateVersion { 0 }; // bumped whenever lanes/preset change outside the editor
+    std::atomic<float> editorScale { 1.0f }; // window size, saved with the project
 
     juce::AudioProcessorValueTreeState apvts;
     tf::Engine& engine() { return eng; }
@@ -87,6 +98,18 @@ private:
     mutable juce::SpinLock laneLock;
     std::atomic<bool> lanesDirty { true };
     std::vector<float> scratch;
+
+    void timerCallback() override;       // re-measures scene levels after edits
+    juce::ValueTree scenesToTree();
+    void scenesFromTree(const juce::ValueTree& t);
+    void setAllScenes(const tf::ScenePatch& p);
+    uint64_t sceneHash() const;
+    std::array<tf::ScenePatch, tf::MaxScenes> sceneStore {};
+    std::array<float, tf::MaxScenes> sceneGains { 1, 1, 1, 1, 1, 1, 1, 1 };
+    std::atomic<int> editScene { 0 };
+    std::atomic<bool> scenesDirty { true };
+    tf::ScenePatch clipboard {}; bool clipboardValid = false;
+    uint64_t lastHash = 0, measuredHash = 0;
     std::vector<std::vector<float>> customFrames;
     std::shared_ptr<tf::WaveTable> customTable;
     std::vector<std::shared_ptr<tf::WaveTable>> retiredTables; // kept alive a while after a swap

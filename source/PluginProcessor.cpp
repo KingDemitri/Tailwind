@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <cstring>
 
 TailformProcessor::TailformProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -10,6 +11,12 @@ TailformProcessor::TailformProcessor()
     tf::TableBank::get(); // build shared wavetables now, not on the audio thread
     factoryList = tf::factoryPresets();
     initPreset();
+    startTimer(400);
+}
+
+TailformProcessor::~TailformProcessor()
+{
+    stopTimer();
 }
 
 void TailformProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -52,9 +59,14 @@ void TailformProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     eng.setTransport(bpm, playing, ppq);
     lastBpm.store(bpm);
 
-    if (lanesDirty.load()) {
+    if (lanesDirty.load() || scenesDirty.load()) {
         juce::SpinLock::ScopedTryLockType tl(laneLock);
-        if (tl.isLocked()) {
+        if (tl.isLocked() && scenesDirty.load()) {
+            eng.p.scenes = sceneStore;
+            eng.p.sceneGain = sceneGains;
+            scenesDirty = false;
+        }
+        if (tl.isLocked() && lanesDirty.load()) {
             for (int i = 0; i < tf::NumLanes; ++i) {
                 auto& dst = eng.p.lane(i); const auto& src = lanes[(size_t)i];
                 dst.pts.assign(src.pts.begin(), src.pts.begin() + (long)std::min<size_t>(src.pts.size(), dst.pts.capacity()));
@@ -64,6 +76,7 @@ void TailformProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             lanesDirty = false;
         }
     }
+    eng.p.editScene = editScene.load();
 
     const int n = buffer.getNumSamples();
     float* L = buffer.getWritePointer(0);
@@ -156,7 +169,10 @@ void TailformProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     state.removeChild(state.getChildWithName("LANES"), nullptr);
     state.appendChild(lanesToTree(), nullptr);
+    state.removeChild(state.getChildWithName("SCENES"), nullptr);
+    state.appendChild(scenesToTree(), nullptr);
     state.setProperty("presetName", presetName, nullptr);
+    state.setProperty("uiScale", editorScale.load(), nullptr);
     state.removeChild(state.getChildWithName("CUSTOMTABLE"), nullptr);
     if (!customFrames.empty()) {
         juce::MemoryOutputStream raw;
@@ -180,6 +196,7 @@ void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
         if (!tree.hasType(apvts.state.getType())) return;
         lanesFromTree(tree.getChildWithName("LANES"));
         presetName = tree.getProperty("presetName", "Init").toString();
+        editorScale = juce::jlimit(0.6f, 1.6f, (float)tree.getProperty("uiScale", 1.0f));
         if (auto ct = tree.getChildWithName("CUSTOMTABLE"); ct.isValid()) {
             juce::MemoryBlock packed;
             if (packed.fromBase64Encoding(ct.getProperty("data").toString())) {
@@ -196,9 +213,12 @@ void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
                 }
             }
         }
+        const auto scenesTree = tree.getChildWithName("SCENES").createCopy();
         tree.removeChild(tree.getChildWithName("LANES"), nullptr);
         tree.removeChild(tree.getChildWithName("CUSTOMTABLE"), nullptr);
+        tree.removeChild(tree.getChildWithName("SCENES"), nullptr);
         apvts.replaceState(tree);
+        scenesFromTree(scenesTree); // after the knobs hold the saved edit scene
         ++stateVersion;
     }
 }
@@ -212,6 +232,18 @@ void TailformProcessor::loadFactoryPreset(int index)
     LaneSet ls;
     for (int i = 0; i < tf::NumLanes; ++i) ls[(size_t)i] = fp.p.lane(i);
     setLanes(ls);
+    // scenes: A is the preset's own sound; unused slots copy the last used scene
+    tf::Params tmp = fp.p;
+    const int n = std::clamp(fp.p.sceneCount, 1, tf::MaxScenes);
+    tmp.scenes[0] = tf::patchFromParams(fp.p);
+    for (int i = n; i < tf::MaxScenes; ++i) tmp.scenes[(size_t)i] = tmp.scenes[(size_t)n - 1];
+    tmp.editScene = 0;
+    if (n > 1) tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f); else tmp.sceneGain.fill(1.0f);
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        sceneStore = tmp.scenes; sceneGains = tmp.sceneGain;
+    }
+    editScene = 0; scenesDirty = true; measuredHash = lastHash = 0;
     presetName = fp.name;
     factoryIndex = index;
     ++stateVersion;
@@ -226,6 +258,8 @@ void TailformProcessor::initPreset()
     LaneSet ls;
     for (int i = 0; i < tf::NumLanes; ++i) ls[(size_t)i] = p.lane(i);
     setLanes(ls);
+    setAllScenes(tf::patchFromParams(p));
+    editScene = 0;
     presetName = "Init";
     factoryIndex = -1;
     ++stateVersion;
@@ -260,6 +294,133 @@ bool TailformProcessor::loadUserPreset(const juce::File& file)
         return true;
     }
     return false;
+}
+
+// ---------------- scenes ----------------
+int TailformProcessor::getSceneCount() const
+{
+    return (int)std::lround(apvts.getRawParameterValue(ids::sceneCount)->load()) + 1;
+}
+
+tf::ScenePatch TailformProcessor::currentPatch() const
+{
+    tf::Params tmp; refs.read(tmp);
+    return tf::patchFromParams(tmp);
+}
+
+void TailformProcessor::setAllScenes(const tf::ScenePatch& p)
+{
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        sceneStore.fill(p); sceneGains.fill(1.0f);
+    }
+    scenesDirty = true;
+}
+
+void TailformProcessor::selectEditScene(int index)
+{
+    index = juce::jlimit(0, tf::MaxScenes - 1, index);
+    const int old = editScene.load();
+    if (index == old) return;
+    tf::ScenePatch next;
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        sceneStore[(size_t)old] = currentPatch(); // keep what the knobs were showing
+        next = sceneStore[(size_t)index];
+    }
+    editScene = index;
+    writePatchToState(apvts, next);
+    scenesDirty = true;
+}
+
+void TailformProcessor::copyScene() { clipboard = currentPatch(); clipboardValid = true; }
+void TailformProcessor::pasteScene() { if (clipboardValid) writePatchToState(apvts, clipboard); }
+
+juce::ValueTree TailformProcessor::scenesToTree()
+{
+    juce::ValueTree t("SCENES");
+    const int edit = editScene.load();
+    std::array<tf::ScenePatch, tf::MaxScenes> store; std::array<float, tf::MaxScenes> gains;
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        sceneStore[(size_t)edit] = currentPatch();
+        store = sceneStore; gains = sceneGains;
+    }
+    t.setProperty("edit", edit, nullptr);
+    juce::StringArray g;
+    for (auto v : gains) g.add(juce::String(v, 5));
+    t.setProperty("gains", g.joinIntoString(","), nullptr);
+    for (int i = 0; i < tf::MaxScenes; ++i) {
+        juce::String str;
+        for (int f = 0; f < tf::SF_Count; ++f) str << tf::sceneFieldInfo(f).name << ":" << juce::String(store[(size_t)i][f], 5) << ";";
+        juce::ValueTree c("S"); c.setProperty("i", i, nullptr); c.setProperty("v", str, nullptr);
+        t.appendChild(c, nullptr);
+    }
+    return t;
+}
+
+void TailformProcessor::scenesFromTree(const juce::ValueTree& t)
+{
+    const auto base = currentPatch();
+    if (!t.isValid()) { setAllScenes(base); editScene = 0; return; }
+    std::array<tf::ScenePatch, tf::MaxScenes> store; store.fill(base); // fields missing from older saves keep the current values
+    for (auto c : t) {
+        const int i = c.getProperty("i", -1);
+        if (i < 0 || i >= tf::MaxScenes) continue;
+        for (auto& pair : juce::StringArray::fromTokens(c.getProperty("v").toString(), ";", "")) {
+            const auto name = pair.upToFirstOccurrenceOf(":", false, false);
+            for (int f = 0; f < tf::SF_Count; ++f)
+                if (name == tf::sceneFieldInfo(f).name) store[(size_t)i][f] = pair.fromFirstOccurrenceOf(":", false, false).getFloatValue();
+        }
+    }
+    std::array<float, tf::MaxScenes> gains; gains.fill(1.0f);
+    const auto g = juce::StringArray::fromTokens(t.getProperty("gains").toString(), ",", "");
+    for (int i = 0; i < juce::jmin(g.size(), tf::MaxScenes); ++i) gains[(size_t)i] = juce::jlimit(0.25f, 4.0f, g[i].getFloatValue());
+    const int edit = juce::jlimit(0, tf::MaxScenes - 1, (int)t.getProperty("edit", 0));
+    store[(size_t)edit] = base;
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        sceneStore = store; sceneGains = gains;
+    }
+    editScene = edit; scenesDirty = true; measuredHash = lastHash = 0;
+}
+
+uint64_t TailformProcessor::sceneHash() const
+{
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](float v) { uint32_t b; std::memcpy(&b, &v, 4); h = (h ^ b) * 1099511628211ull; };
+    for (auto* prm : getParameters()) mix(prm->getValue());
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        for (auto& sc : sceneStore) for (float v : sc.v) mix(v);
+        for (auto& l : lanes) for (auto& pt : l.pts) { mix(pt.t); mix(pt.v); mix(pt.curve); }
+    }
+    mix((float)editScene.load());
+    return h;
+}
+
+void TailformProcessor::timerCallback()
+{
+    // level matching: re-measure once edits have settled for one tick
+    if (getSceneCount() <= 1 || apvts.getRawParameterValue(ids::levelMatch)->load() < 0.5f) return;
+    const auto h = sceneHash();
+    if (h != lastHash) { lastHash = h; return; }
+    if (h == measuredHash) return;
+    measuredHash = h;
+    tf::Params tmp; refs.read(tmp);
+    const auto ls = getLanes();
+    for (int i = 0; i < tf::NumLanes; ++i) tmp.lane(i) = ls[(size_t)i];
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        tmp.scenes = sceneStore;
+    }
+    tmp.editScene = editScene.load();
+    tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f);
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        sceneGains = tmp.sceneGain;
+    }
+    scenesDirty = true;
 }
 
 // ---------------- custom wavetables ----------------

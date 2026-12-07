@@ -6,7 +6,7 @@ const juce::Colour bg { 0xff0f1013 }, panel { 0xff17191e }, panelHi { 0xff1d2026
     text { 0xffe9e6e1 }, dim { 0xff8b909a }, accent { 0xffff7a2f }, track { 0xff2b2f37 };
 inline juce::Colour lane(int i)
 {
-    static const juce::Colour c[] = { juce::Colour(0xffffb03a), juce::Colour(0xff3fd5c5), juce::Colour(0xffff5a5a), juce::Colour(0xff9b86ff) };
+    static const juce::Colour c[] = { juce::Colour(0xffffb03a), juce::Colour(0xff3fd5c5), juce::Colour(0xffff5a5a), juce::Colour(0xff9b86ff), juce::Colour(0xff7ad66b) };
     return c[i];
 }
 inline juce::Font font(float h, bool bold = false) { return juce::Font(juce::FontOptions(h, bold ? juce::Font::bold : juce::Font::plain)); }
@@ -152,6 +152,25 @@ private:
     float shownMorph = -1; int shownTable = -1;
 };
 
+// Scene buttons A-H (which scene the knobs edit) + how scenes are chosen and morphed
+class SceneStrip : public juce::Component
+{
+public:
+    SceneStrip(TailformProcessor& p, juce::AudioProcessorValueTreeState& s);
+    void tick();
+    void paint(juce::Graphics&) override;
+    void resized() override;
+private:
+    TailformProcessor& proc;
+    juce::TextButton sceneBtn[tf::MaxScenes];
+    ChoiceBox count, mode;
+    Knob macro, glide;
+    Toggle match;
+    juce::TextButton copyBtn { "COPY" }, pasteBtn { "PASTE" };
+    juce::Label hint;
+    float shownPos = -1; int shownEdit = -1, shownCount = -1;
+};
+
 class PresetBar : public juce::Component
 {
 public:
@@ -176,7 +195,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int W = 1240, H = 812;
+    static constexpr int W = 1240, H = 900;
 
 private:
     void timerCallback() override;
@@ -188,10 +207,12 @@ private:
     PresetBar presetBar;
     LaneEditor laneEditor;
     WaveView waveView;
+    SceneStrip sceneStrip;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::vector<std::unique_ptr<ChoiceBox>> choices;
     std::vector<std::unique_ptr<Toggle>> toggles;
     std::vector<std::unique_ptr<Panel>> panels;
     std::vector<Panel*> row1, row2;
     int seenVersion = -1;
+    bool sizeReady = false; // don't record the window size until construction is done
 };
