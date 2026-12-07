@@ -53,11 +53,12 @@ inline std::vector<FactoryPreset> factoryPresets()
     {
         Params p; // looping lanes = rhythmic motion inside a held note
         p.table = 5; p.punchSemis = 6; p.punchTime = 0.04f;
-        p.morph = Lane{ {0.0f, 0.2f}, {0.43f, 0.2f}, {0.64f, 0.9f, -2}, {0.86f, 0.2f, 2} };
-        p.morph.loop = true; p.morph.loopStart = 1;
+        // beat-synced: holds for 1 beat, then an 1/8-note open/close that repeats, locked to the song
+        p.morph = Lane{ {0.0f, 0.2f}, {1.0f, 0.2f}, {1.5f, 0.9f, -2}, {2.0f, 0.2f, 2} };
+        p.morph.loop = true; p.morph.loopStart = 1; p.morph.sync = true;
         p.filterMode = FilterMode::Peak;
-        p.filterHz = Lane{ {0.0f, 250}, {0.43f, 250}, {0.64f, 900, -2}, {0.86f, 250, 2} };
-        p.filterHz.loop = true; p.filterHz.loopStart = 1;
+        p.filterHz = Lane{ {0.0f, 250}, {1.0f, 250}, {1.5f, 900, -2}, {2.0f, 250, 2} };
+        p.filterHz.loop = true; p.filterHz.loopStart = 1; p.filterHz.sync = true;
         p.filterQ = 5; p.filterGain = 2.5f;
         p.drive = Lane{ {0, 0.35f} }; p.bite = 0.4f;
         p.toneLevel = 0.6f; p.unison = 3; p.detuneCents = 9; p.width = 0.8f;
@@ -140,8 +141,8 @@ inline std::vector<FactoryPreset> factoryPresets()
     }
     {
         Params p;
-        p.table = 3; p.morph = Lane{ {0, 0.3f}, {0.107f, 0.3f}, {0.16f, 1.0f, -2}, {0.214f, 0.3f, 2} };
-        p.morph.loop = true; p.morph.loopStart = 1;                          // 1/16 at 140 BPM
+        p.table = 3; p.morph = Lane{ {0, 0.3f}, {0.25f, 0.3f}, {0.375f, 1.0f, -2}, {0.5f, 0.3f, 2} };
+        p.morph.loop = true; p.morph.loopStart = 1; p.morph.sync = true; p.morph.freeRun = true; // 1/16 snarl locked to the song
         p.punchSemis = 6; p.punchTime = 0.03f; p.bite = 0.5f; p.drive = Lane{ {0, 0.45f} };
         p.filterMode = FilterMode::Off; p.toneLevel = 0.6f; p.unison = 3; p.detuneCents = 8; p.width = 0.8f;
         p.sustain = 0.85f; p.decay = 2.0f; p.release = 0.1f; p.glue = 0.55f;

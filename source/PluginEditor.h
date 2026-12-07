@@ -93,14 +93,19 @@ public:
 private:
     float norm(int laneIdx, float v) const;
     float denorm(int laneIdx, float n) const;
-    float toX(float t) const { return graph.getX() + t / viewLen * graph.getWidth(); }
-    float fromX(float x) const { return (x - graph.getX()) / graph.getWidth() * viewLen; }
+    float viewLen() const { return lane().sync ? viewBeats : viewSecs; }
+    float toX(float t) const { return graph.getX() + t / viewLen() * graph.getWidth(); }
+    float fromX(float x) const { return (x - graph.getX()) / graph.getWidth() * viewLen(); }
+    float snap(float t, const juce::MouseEvent& e) const { return lane().sync && !e.mods.isShiftDown() ? std::round(t * 4.0f) / 4.0f : t; }
     float toY(int li, float v) const { return graph.getBottom() - norm(li, v) * graph.getHeight(); }
     float fromY(int li, float y) const { return denorm(li, (graph.getBottom() - y) / graph.getHeight()); }
     juce::Point<float> handlePos(int i) const;
     int hitPoint(juce::Point<float> p) const;
     int hitHandle(juce::Point<float> p) const;
     tf::Lane& lane() { return lanes[(size_t)cur]; }
+    const tf::Lane& lane() const { return lanes[(size_t)cur]; }
+    void refreshViewBox();
+    void updateModeButtons();
     void commit();
     void selectLane(int i);
     void updateLoopButton();
@@ -108,9 +113,9 @@ private:
     TailformProcessor& proc;
     LaneSet lanes;
     int cur = tf::LaneMorph;
-    float viewLen = 4.0f;
+    float viewSecs = 4.0f, viewBeats = 4.0f;
     juce::TextButton tabs[tf::NumLanes];
-    juce::ToggleButton loopBtn { "LOOP" };
+    juce::ToggleButton loopBtn { "LOOP" }, syncBtn { "SYNC" }, freeBtn { "FREE" };
     juce::TextButton clearBtn { "FLAT" };
     juce::ComboBox viewBox;
     juce::Label hint;
@@ -122,16 +127,25 @@ private:
     float lastPlay = -2.0f;
 };
 
-class WaveView : public juce::Component
+class WaveView : public juce::Component, public juce::FileDragAndDropTarget
 {
 public:
     explicit WaveView(TailformProcessor& p);
     void tick();
     void paint(juce::Graphics&) override;
     void resized() override;
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
+    void fileDragExit(const juce::StringArray&) override { dragOver = false; repaint(); }
+    void filesDropped(const juce::StringArray& files, int, int) override;
 private:
     float currentMorph() const;
+    void importFile(const juce::File& f);
+    void browse();
     TailformProcessor& proc;
+    juce::TextButton importBtn { "IMPORT" };
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::String status; juce::uint32 statusUntil = 0; bool statusError = false, dragOver = false;
     juce::ComboBox tableBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> att;
     juce::Rectangle<float> area;

@@ -115,6 +115,17 @@ public:
 
     // live values for the UI (written by the audio thread)
     std::atomic<float> uiNoteTime { -1.0f }, uiMorph { 0.0f }, uiEnv { 0.0f };
+    std::array<std::atomic<float>, NumLanes> uiLaneTime {};   // each lane's own clock (s or beats), -1 = idle
+
+    // host tempo / position, set once per block before process()
+    void setTransport(double bpmIn, bool playing, double ppqAtBlockStart)
+    {
+        bpm = bpmIn > 1.0 ? bpmIn : 120.0; hostPlaying = playing; blockPpq = ppqAtBlockStart; transportSamples = 0;
+    }
+
+    // custom (imported) wavetable, swapped in by the message thread; owner keeps it alive
+    std::atomic<const WaveTable*> customTable { nullptr };
+    static int customTableIndex() { return TableBank::get().size(); }
 
     void prepare(float sampleRate)
     {
@@ -162,7 +173,8 @@ public:
     void process(float* L, float* R, int n)
     {
         const auto& bank = TableBank::get();
-        const WaveTable& table = bank.table(p.table);
+        const WaveTable* custom = customTable.load(std::memory_order_acquire);
+        const WaveTable& table = (p.table >= bank.size()) ? (custom != nullptr ? *custom : bank.table(0)) : bank.table(p.table);
         const float inv = 1.0f / sr;
         const float glideC = p.glideTime > 0 ? 1.0f - std::exp(-inv / p.glideTime) : 1.0f;
         // decay/release values are "time to fall 60 dB", which is what the knobs should mean
@@ -175,6 +187,7 @@ public:
 
         for (int s = 0; s < n; ++s) {
             float outL = 0, outR = 0;
+            freeT += inv; ++transportSamples;
             if (active) {
                 switch (stage) {
                     case Stage::Attack:
@@ -187,10 +200,9 @@ public:
                         if (env < 1e-5f) { active = false; env = 0; }
                         break;
                 }
-                const float lt = t * speed; // lane time
                 cur += (target - cur) * glideC;
                 const float pitch = cur + p.punchSemis * std::exp(-tPunch / std::max(p.punchTime, 1e-4f))
-                                  + p.driftAmount * p.drift.eval(lt) + bend * p.bendRange;
+                                  + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange;
                 const float f0 = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);
 
                 // ---- sub
@@ -200,7 +212,7 @@ public:
                 if (p.subDrive > 0) { const float g = 1 + p.subDrive * 4; sub = std::tanh(g * sub) / std::tanh(g); }
 
                 // ---- tone layer (unison; centre voice phase-locked to sub)
-                const float morph = std::clamp(p.morph.eval(lt) + p.morphOffset + modWheel * 0.5f, 0.0f, 1.0f);
+                const float morph = std::clamp(p.morph.eval(laneTime(LaneMorph, speed)) + p.morphOffset + modWheel * 0.5f, 0.0f, 1.0f);
                 lastMorph = morph;
                 const float mip = WaveTable::mipFor(f0 * std::exp2(p.detuneCents / 1200.0f), sr);
                 float tl = 0, tr = 0;
@@ -225,14 +237,14 @@ public:
                 }
 
                 // ---- grit (drive lane + attack bite)
-                const float dv = std::clamp(p.driveAmount * p.drive.eval(lt)
+                const float dv = std::clamp(p.driveAmount * p.drive.eval(laneTime(LaneDrive, speed))
                                             + p.bite * vel * std::exp(-t / std::max(p.biteTime, 1e-4f)), 0.0f, 1.5f);
                 const float g = 1.0f + 40.0f * dv * dv;
                 const float gn = 1.0f / std::tanh(g);
                 tl = dcb[0].tick(std::tanh(g * tl) * gn); tr = dcb[1].tick(std::tanh(g * tr) * gn);
 
                 // ---- motion filter
-                const float fhz = std::clamp(p.filterHz.eval(lt) * filtMul, 20.0f, 0.45f * sr);
+                const float fhz = std::clamp(p.filterHz.eval(laneTime(LaneFilter, speed)) * filtMul, 20.0f, 0.45f * sr);
                 if (p.filterMode == FilterMode::Peak || p.filterMode == FilterMode::PeakComb) {
                     if ((s & 7) == 0) { pk[0].set(fhz, p.filterQ, sr); pk[1] = copyCoefs(pk[1], pk[0]); }
                     pk[0].tick(tl, lp, bp, hp); tl += p.filterGain * bp;
@@ -275,8 +287,21 @@ public:
             L[s] = outL * p.outGain; R[s] = outR * p.outGain;
         }
         uiNoteTime.store(active ? t * speed : -1.0f, std::memory_order_relaxed);
+        for (int i = 0; i < NumLanes; ++i) uiLaneTime[(size_t)i].store(active ? laneTime(i, speed) : -1.0f, std::memory_order_relaxed);
         uiMorph.store(lastMorph, std::memory_order_relaxed);
         uiEnv.store(active ? env : 0.0f, std::memory_order_relaxed);
+    }
+
+    // a lane's clock: note time or free-running time, in seconds or beats, scaled by Motion Speed
+    float laneTime(int i, float speed) const
+    {
+        const Lane& l = p.lane(i);
+        double base;
+        if (l.sync) {
+            if (l.freeRun) base = hostPlaying ? blockPpq + (double)transportSamples * bpm / (60.0 * sr) : freeT * bpm / 60.0;
+            else           base = (double)t * bpm / 60.0;
+        } else base = l.freeRun ? freeT : (double)t;
+        return (float)(base * speed);
     }
 
 private:
@@ -304,6 +329,7 @@ private:
     float sr = 48000;
     bool active = false; Stage stage = Stage::Release;
     float env = 0, vel = 1, t = 0, tPunch = 0, cur = 36, target = 36, bend = 0, modWheel = 0;
+    double bpm = 120.0, blockPpq = 0.0, freeT = 0.0; bool hostPlaying = false; int64_t transportSamples = 0;
     double subPhase = 0; std::array<double, 7> uPhase {};
     std::array<SVF, 2> hpf, pk; std::array<Comb, 2> comb; std::array<DCBlock, 2> dcb; SVF sideHp;
     std::vector<int> held;

@@ -50,7 +50,8 @@ target_compile_definitions(Tailform PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_USE_MP3AUDIOFORMAT=1)
 
 # Headless Linux CI/dev boxes may lack some X11 extension headers; these are optional for us.
 if(UNIX AND NOT APPLE)
@@ -61,6 +62,7 @@ endif()
 target_link_libraries(Tailform
     PRIVATE
         juce::juce_audio_processors
+        juce::juce_audio_formats
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)

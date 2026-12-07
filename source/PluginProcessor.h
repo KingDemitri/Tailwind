@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Params.h"
 #include "FactoryPresets.h"
+#include "WavetableImport.h"
 
 using LaneSet = std::array<tf::Lane, tf::NumLanes>;
 
@@ -59,6 +60,13 @@ public:
     bool loadUserPreset(const juce::File& f);
     static juce::File userPresetFolder();
 
+    // ---- custom wavetable (message thread)
+    bool importWavetableFile(const juce::File& f, juce::String& message);
+    void setCustomFrames(std::vector<std::vector<float>> frames, const juce::String& name);
+    const tf::WaveTable* customTableForUI() const { return customTable.get(); }
+    juce::String customName; // empty = nothing imported yet
+    double hostBpm() const { return lastBpm.load(); }
+
     juce::String presetName { "Init" };
     int factoryIndex = -1;
     std::atomic<int> stateVersion { 0 }; // bumped whenever lanes/preset change outside the editor
@@ -79,6 +87,10 @@ private:
     mutable juce::SpinLock laneLock;
     std::atomic<bool> lanesDirty { true };
     std::vector<float> scratch;
+    std::vector<std::vector<float>> customFrames;
+    std::shared_ptr<tf::WaveTable> customTable;
+    std::vector<std::shared_ptr<tf::WaveTable>> retiredTables; // kept alive a while after a swap
+    std::atomic<double> lastBpm { 120.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TailformProcessor)
 };

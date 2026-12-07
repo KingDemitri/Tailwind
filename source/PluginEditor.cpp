@@ -205,6 +205,20 @@ LaneEditor::LaneEditor(TailformProcessor& p) : proc(p)
     };
     addAndMakeVisible(loopBtn);
 
+    syncBtn.onClick = [this] {
+        // convert times so the shape keeps its length at the current tempo
+        auto& l = lane();
+        const float k = (float)(proc.hostBpm() / 60.0);
+        const bool toBeats = syncBtn.getToggleState();
+        for (auto& pt : l.pts) pt.t = toBeats ? pt.t * k : pt.t / k;
+        l.sync = toBeats;
+        refreshViewBox(); commit();
+    };
+    freeBtn.onClick = [this] { lane().freeRun = freeBtn.getToggleState(); commit(); };
+    syncBtn.setTooltip("Time in beats, locked to the project tempo");
+    freeBtn.setTooltip("Keep moving across notes instead of restarting on each note");
+    addAndMakeVisible(syncBtn); addAndMakeVisible(freeBtn);
+
     clearBtn.onClick = [this] {
         auto& l = lane();
         const float v = l.pts.empty() ? laneInfo(cur).def : l.pts.front().v;
@@ -213,12 +227,16 @@ LaneEditor::LaneEditor(TailformProcessor& p) : proc(p)
     };
     addAndMakeVisible(clearBtn);
 
-    viewBox.addItemList({ "1 s", "2 s", "4 s", "8 s" }, 1);
-    viewBox.setSelectedId(3, dontSendNotification);
-    viewBox.onChange = [this] { const float lens[] = { 1, 2, 4, 8 }; viewLen = lens[jlimit(0, 3, viewBox.getSelectedItemIndex())]; repaint(); };
+    viewBox.onChange = [this] {
+        const int i = viewBox.getSelectedItemIndex();
+        if (i < 0) return;
+        if (lane().sync) { const float b[] = { 1, 2, 4, 8, 16 }; viewBeats = b[jlimit(0, 4, i)]; }
+        else             { const float s[] = { 1, 2, 4, 8 };     viewSecs = s[jlimit(0, 3, i)]; }
+        repaint();
+    };
     addAndMakeVisible(viewBox);
 
-    hint.setText("double-click: add / remove point    drag diamond: bend    right-click point: loop start", dontSendNotification);
+    hint.setText("double-click: add / remove point    drag diamond: bend    right-click point: loop start    shift: no snap", dontSendNotification);
     hint.setFont(pal::font(12.0f));
     hint.setColour(Label::textColourId, pal::dim);
     hint.setJustificationType(Justification::right);
@@ -236,7 +254,26 @@ void LaneEditor::syncFromProcessor()
 }
 
 void LaneEditor::selectLane(int i) { cur = i; hoverPt = hoverHandle = -1; updateLoopButton(); repaint(); }
-void LaneEditor::updateLoopButton() { loopBtn.setToggleState(lane().loop, dontSendNotification); }
+void LaneEditor::updateLoopButton() { loopBtn.setToggleState(lane().loop, dontSendNotification); updateModeButtons(); refreshViewBox(); }
+void LaneEditor::updateModeButtons()
+{
+    syncBtn.setToggleState(lane().sync, dontSendNotification);
+    freeBtn.setToggleState(lane().freeRun, dontSendNotification);
+}
+void LaneEditor::refreshViewBox()
+{
+    viewBox.clear(dontSendNotification);
+    if (lane().sync) {
+        viewBox.addItemList({ "1 beat", "2 beats", "1 bar", "2 bars", "4 bars" }, 1);
+        const float b[] = { 1, 2, 4, 8, 16 };
+        for (int i = 0; i < 5; ++i) if (std::abs(b[i] - viewBeats) < 0.01f) viewBox.setSelectedItemIndex(i, dontSendNotification);
+    } else {
+        viewBox.addItemList({ "1 s", "2 s", "4 s", "8 s" }, 1);
+        const float sv[] = { 1, 2, 4, 8 };
+        for (int i = 0; i < 4; ++i) if (std::abs(sv[i] - viewSecs) < 0.01f) viewBox.setSelectedItemIndex(i, dontSendNotification);
+    }
+    repaint();
+}
 void LaneEditor::commit() { proc.setLanes(lanes); repaint(); }
 
 float LaneEditor::norm(int li, float v) const
@@ -258,11 +295,13 @@ void LaneEditor::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop(40).reduced(10, 6);
-    for (int i = 0; i < tf::NumLanes; ++i) tabs[i].setBounds(top.removeFromLeft(118).reduced(2, 0));
-    top.removeFromLeft(10);
-    loopBtn.setBounds(top.removeFromLeft(70).reduced(2, 1));
-    clearBtn.setBounds(top.removeFromLeft(64).reduced(4, 0));
-    viewBox.setBounds(top.removeFromRight(76));
+    for (int i = 0; i < tf::NumLanes; ++i) tabs[i].setBounds(top.removeFromLeft(106).reduced(2, 0));
+    top.removeFromLeft(8);
+    loopBtn.setBounds(top.removeFromLeft(60).reduced(2, 1));
+    syncBtn.setBounds(top.removeFromLeft(60).reduced(2, 1));
+    freeBtn.setBounds(top.removeFromLeft(60).reduced(2, 1));
+    clearBtn.setBounds(top.removeFromLeft(58).reduced(3, 0));
+    viewBox.setBounds(top.removeFromRight(84));
     auto bottom = r.removeFromBottom(22);
     hint.setBounds(bottom.reduced(10, 0));
     graph = r.toFloat().reduced(10, 6).withTrimmedLeft(42).withTrimmedBottom(16);
@@ -316,14 +355,30 @@ void LaneEditor::paint(Graphics& g)
         g.setColour(pal::dim);
         g.drawText(s, (int)graph.getX() - 44, (int)y - 7, 38, 14, Justification::right);
     }
-    // time grid
-    const float step = viewLen <= 1 ? 0.125f : viewLen <= 2 ? 0.25f : viewLen <= 4 ? 0.5f : 1.0f;
-    for (float t = 0; t <= viewLen + 1e-4f; t += step) {
-        const float x = toX(t);
-        g.setColour(pal::border.withAlpha(0.45f));
-        g.drawVerticalLine((int)x, graph.getY(), graph.getBottom());
-        g.setColour(pal::dim);
-        g.drawText(String(t, t < 1 && step < 0.25f ? 3 : 2) + "s", (int)x - 24, (int)graph.getBottom() + 2, 48, 14, Justification::centred);
+    // time grid: seconds, or bars.beats with 1/16 lines when synced
+    const float VL = viewLen();
+    if (l.sync) {
+        const float step = VL <= 4 ? 0.25f : VL <= 8 ? 0.5f : 1.0f;
+        for (float t = 0; t <= VL + 1e-4f; t += step) {
+            const float x = toX(t);
+            const bool beat = std::abs(t - std::round(t)) < 1e-3f, bar = beat && ((int)std::round(t)) % 4 == 0;
+            g.setColour(pal::border.withAlpha(bar ? 0.9f : beat ? 0.55f : 0.22f));
+            g.drawVerticalLine((int)x, graph.getY(), graph.getBottom());
+            if (beat) {
+                const int b = (int)std::round(t);
+                g.setColour(pal::dim);
+                g.drawText(String(b / 4 + 1) + "." + String(b % 4 + 1), (int)x - 24, (int)graph.getBottom() + 2, 48, 14, Justification::centred);
+            }
+        }
+    } else {
+        const float step = VL <= 1 ? 0.125f : VL <= 2 ? 0.25f : VL <= 4 ? 0.5f : 1.0f;
+        for (float t = 0; t <= VL + 1e-4f; t += step) {
+            const float x = toX(t);
+            g.setColour(pal::border.withAlpha(0.45f));
+            g.drawVerticalLine((int)x, graph.getY(), graph.getBottom());
+            g.setColour(pal::dim);
+            g.drawText(String(t, t < 1 && step < 0.25f ? 3 : 2) + "s", (int)x - 24, (int)graph.getBottom() + 2, 48, 14, Justification::centred);
+        }
     }
 
     g.saveState();
@@ -344,8 +399,9 @@ void LaneEditor::paint(Graphics& g)
     for (int li = 0; li < tf::NumLanes; ++li) {
         if (li == cur) continue;
         Path p;
+        if (lanes[(size_t)li].sync != l.sync) continue; // different time base: not comparable on this grid
         for (int k = 0; k <= N; ++k) {
-            const float t = viewLen * (float)k / (float)N;
+            const float t = VL * (float)k / (float)N;
             const Point<float> pt(toX(t), graph.getBottom() - norm(li, lanes[(size_t)li].eval(t)) * graph.getHeight());
             if (k == 0) p.startNewSubPath(pt); else p.lineTo(pt);
         }
@@ -357,7 +413,7 @@ void LaneEditor::paint(Graphics& g)
     Path curve, fill;
     const float baseY = cur == tf::LaneDrift ? toY(cur, 0.0f) : graph.getBottom();
     for (int k = 0; k <= N; ++k) {
-        const float t = viewLen * (float)k / (float)N;
+        const float t = VL * (float)k / (float)N;
         const Point<float> pt(toX(t), toY(cur, l.eval(t)));
         if (k == 0) { curve.startNewSubPath(pt); fill.startNewSubPath(pt.x, baseY); fill.lineTo(pt); }
         else { curve.lineTo(pt); fill.lineTo(pt); }
@@ -384,7 +440,7 @@ void LaneEditor::paint(Graphics& g)
     }
 
     // playhead
-    if (lastPlay >= 0 && lastPlay <= viewLen) {
+    if (lastPlay >= 0 && lastPlay <= VL) {
         const float x = toX(lastPlay);
         g.setColour(pal::text.withAlpha(0.55f)); g.drawVerticalLine((int)x, graph.getY(), graph.getBottom());
         g.setColour(pal::text); g.fillEllipse(Rectangle<float>(7, 7).withCentre({ x, toY(cur, l.eval(lastPlay)) }));
@@ -395,7 +451,7 @@ void LaneEditor::paint(Graphics& g)
     const int show = drag == Drag::Point ? dragIdx : hoverPt;
     if (show >= 0 && show < (int)l.pts.size()) {
         const auto& p = l.pts[(size_t)show];
-        String txt = String(p.t, 3) + " s   " + (cur == tf::LaneFilter ? String((int)p.v) : String(p.v, 2)) + (String(in.unit).isNotEmpty() ? " " + String(in.unit) : "");
+        String txt = (l.sync ? String(p.t, 2) + " beats   " : String(p.t, 3) + " s   ") + (cur == tf::LaneFilter ? String((int)p.v) : String(p.v, 2)) + (String(in.unit).isNotEmpty() ? " " + String(in.unit) : "");
         g.setColour(pal::text); g.setFont(pal::font(12.5f, true));
         g.drawText(txt, graph.reduced(8, 6).toNearestInt(), Justification::topRight);
     }
@@ -403,7 +459,7 @@ void LaneEditor::paint(Graphics& g)
 
 void LaneEditor::tick()
 {
-    const float t = proc.engine().uiNoteTime.load();
+    const float t = proc.engine().uiLaneTime[(size_t)cur].load();
     if (std::abs(t - lastPlay) > 1e-4f) { lastPlay = t; repaint(graph.toNearestInt().expanded(8)); }
 }
 
@@ -446,8 +502,8 @@ void LaneEditor::mouseDrag(const MouseEvent& e)
         if (dragIdx == 0) p.t = 0;
         else {
             const float lo = l.pts[(size_t)dragIdx - 1].t + 0.005f;
-            const float hi = dragIdx + 1 < (int)l.pts.size() ? l.pts[(size_t)dragIdx + 1].t - 0.005f : viewLen;
-            p.t = jlimit(lo, jmax(lo, hi), fromX(e.position.x));
+            const float hi = dragIdx + 1 < (int)l.pts.size() ? l.pts[(size_t)dragIdx + 1].t - 0.005f : viewLen();
+            p.t = jlimit(lo, jmax(lo, hi), snap(fromX(e.position.x), e));
         }
         p.v = fromY(cur, jlimit(graph.getY(), graph.getBottom(), e.position.y));
         if (cur == tf::LaneDrift && std::abs(p.v) < 0.15f) p.v = 0; // snap to zero
@@ -474,7 +530,8 @@ void LaneEditor::mouseDoubleClick(const MouseEvent& e)
         updateLoopButton(); commit(); return;
     }
     if (hp == 0 || hitHandle(e.position) >= 0 || !graph.contains(e.position) || l.pts.size() >= 48) return;
-    const tf::LanePoint np { jlimit(0.001f, viewLen, fromX(e.position.x)), fromY(cur, e.position.y), 0.0f };
+    const tf::LanePoint np { jlimit(0.001f, viewLen(), snap(fromX(e.position.x), e)), fromY(cur, e.position.y), 0.0f };
+    for (auto& q : l.pts) if (std::abs(q.t - np.t) < 1e-4f) return; // a point is already there
     auto it = std::upper_bound(l.pts.begin(), l.pts.end(), np.t, [](float t, const tf::LanePoint& p) { return t < p.t; });
     const int idx = (int)(it - l.pts.begin());
     l.pts.insert(it, np);
@@ -489,6 +546,43 @@ WaveView::WaveView(TailformProcessor& p) : proc(p)
     tableBox.addItemList(tableNames(), 1);
     tableBox.setSelectedItemIndex((int)proc.apvts.getRawParameterValue(ids::table)->load(), dontSendNotification);
     addAndMakeVisible(tableBox);
+    importBtn.setTooltip("Load a wavetable, single cycle or any sample (or drag a file onto this panel)");
+    importBtn.onClick = [this] { browse(); };
+    addAndMakeVisible(importBtn);
+}
+
+static bool isAudioFile(const File& f) { return f.hasFileExtension("wav;aif;aiff;flac;ogg;mp3"); }
+
+bool WaveView::isInterestedInFileDrag(const StringArray& files)
+{
+    for (auto& f : files) if (isAudioFile(File(f))) return true;
+    return false;
+}
+
+void WaveView::filesDropped(const StringArray& files, int, int)
+{
+    dragOver = false;
+    for (auto& f : files) if (isAudioFile(File(f))) { importFile(File(f)); break; }
+    repaint();
+}
+
+void WaveView::browse()
+{
+    chooser = std::make_unique<FileChooser>("Import a wavetable or sample", File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this](const FileChooser& fc) {
+        const auto f = fc.getResult();
+        if (f.existsAsFile()) importFile(f);
+    });
+}
+
+void WaveView::importFile(const File& f)
+{
+    String msg;
+    statusError = !proc.importWavetableFile(f, msg);
+    status = msg;
+    statusUntil = Time::getMillisecondCounter() + 6000;
+    shownTable = -1; // force redraw
+    repaint();
 }
 
 float WaveView::currentMorph() const
@@ -504,13 +598,17 @@ void WaveView::tick()
     const float m = currentMorph();
     const int t = (int)proc.apvts.getRawParameterValue(ids::table)->load();
     if (std::abs(m - shownMorph) > 0.002f || t != shownTable) { shownMorph = m; shownTable = t; repaint(); }
+    if (status.isNotEmpty() && Time::getMillisecondCounter() > statusUntil) { status = {}; repaint(); }
 }
 
 void WaveView::resized()
 {
     auto r = getLocalBounds().reduced(12, 0);
     r.removeFromTop(6);
-    tableBox.setBounds(r.removeFromTop(30).withTrimmedLeft(110));
+    auto row = r.removeFromTop(30).withTrimmedLeft(110);
+    importBtn.setBounds(row.removeFromRight(78));
+    row.removeFromRight(6);
+    tableBox.setBounds(row);
     area = r.toFloat().reduced(4, 14);
 }
 
@@ -522,7 +620,18 @@ void WaveView::paint(Graphics& g)
     g.setColour(pal::accent); g.setFont(pal::font(13.0f, true));
     g.drawText("WAVETABLE", 14, 12, 100, 18, Justification::left);
 
-    const auto& table = tf::TableBank::get().table(shownTable);
+    const bool isCustom = shownTable >= tf::Engine::customTableIndex();
+    const tf::WaveTable* custom = proc.customTableForUI();
+    if (dragOver) {
+        g.setColour(pal::accent.withAlpha(0.12f)); g.fillRoundedRectangle(bounds.reduced(3), 7.0f);
+        g.setColour(pal::accent); g.drawRoundedRectangle(bounds.reduced(3), 7.0f, 2.0f);
+    }
+    if (isCustom && custom == nullptr) {
+        g.setColour(pal::dim); g.setFont(pal::font(15.0f));
+        g.drawFittedText("Drop a wavetable, single cycle\nor any sample here\n(or press IMPORT)", area.toNearestInt(), Justification::centred, 3);
+        return;
+    }
+    const auto& table = isCustom ? *custom : tf::TableBank::get().table(shownTable);
     const int frames = 14, pts = 220;
     const float depthX = area.getWidth() * 0.22f, depthY = area.getHeight() * 0.32f;
     const float w = area.getWidth() - depthX, h = area.getHeight() - depthY;
@@ -545,6 +654,14 @@ void WaveView::paint(Graphics& g)
     drawFrame(m, depthX * m, depthY * m, 0.85f, pal::lane(tf::LaneMorph), 2.2f);
     g.setColour(pal::dim); g.setFont(pal::font(12.0f));
     g.drawText("morph " + String(m, 2), getLocalBounds().reduced(14, 8), Justification::bottomRight);
+    if (isCustom && proc.customName.isNotEmpty())
+        g.drawText(proc.customName, getLocalBounds().reduced(14, 8), Justification::bottomLeft);
+    if (status.isNotEmpty()) {
+        auto box = getLocalBounds().toFloat().reduced(14, 0).withHeight(26).withY(50);
+        g.setColour(Colour(0xee101114)); g.fillRoundedRectangle(box, 5);
+        g.setColour(statusError ? Colour(0xffff6b6b) : pal::text); g.setFont(pal::font(12.5f));
+        g.drawFittedText(status, box.reduced(8, 0).toNearestInt(), Justification::centredLeft, 1);
+    }
 }
 
 // ============================================================ preset bar

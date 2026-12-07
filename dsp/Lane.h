@@ -16,6 +16,8 @@ public:
 
     std::vector<LanePoint> pts;
     bool loop = false;
+    bool sync = false;    // times are in beats (quarter notes) instead of seconds
+    bool freeRun = false; // keeps running across notes instead of restarting at each note-on
     int loopStart = 0, loopEnd = -1; // point indices; -1 = last
     float timeScale = 1.0f;          // stretch the whole lane (e.g. follow note length / tempo)
 

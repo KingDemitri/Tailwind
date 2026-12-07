@@ -127,6 +127,79 @@ int main(int argc, char** argv)
     pf.deleteFile();
 
     std::printf("state + preset tests done\n");
+
+    // 6) wavetable import: every kind of file
+    {
+        auto writeWavF32 = [](const File& f, const std::vector<float>& x, int sr, int clm) {
+            f.deleteFile();
+            FileOutputStream os(f);
+            MemoryOutputStream body;
+            body.write("WAVE", 4);
+            body.write("fmt ", 4); body.writeInt(16); body.writeShort(3); body.writeShort(1); body.writeInt(sr); body.writeInt(sr * 4); body.writeShort(4); body.writeShort(32);
+            if (clm > 0) { String c = "<!>" + String(clm) + " 01000000 wavetable (www.xferrecords.com)"; if (c.length() % 2) c += " ";
+                           body.write("clm ", 4); body.writeInt(c.length()); body.write(c.toRawUTF8(), (size_t)c.length()); }
+            body.write("data", 4); body.writeInt((int)(x.size() * 4)); body.write(x.data(), x.size() * 4);
+            os.write("RIFF", 4); os.writeInt((int)body.getDataSize()); os.write(body.getData(), body.getDataSize());
+        };
+        Random rng(7);
+        auto check = [&](const char* label, const File& f, const char* expectMode, int expectFrames) {
+            String msg;
+            TailformProcessor ip; ip.prepareToPlay(48000, 512);
+            const bool ok = ip.importWavetableFile(f, msg);
+            std::printf("  import %-26s -> %s\n", label, msg.toRawUTF8());
+            CHECK(ok, "import failed");
+            CHECK(msg.contains(expectMode), "unexpected import mode");
+            if (expectFrames > 0) CHECK(msg.contains(String(expectFrames) + " frames"), "unexpected frame count");
+            CHECK((int)ip.apvts.getRawParameterValue(ids::table)->load() == tf::Engine::customTableIndex(), "custom table not selected");
+            double c; auto out = run(ip, { {0.0, 36, 1.0f}, {1.0, 36, 0} }, 1.5, 512, c);
+            float pk = 0; bool fin = true;
+            for (int s = 0; s < out.getNumSamples(); ++s) { const float v = out.getSample(0, s); fin &= std::isfinite(v); pk = std::max(pk, std::abs(v)); }
+            CHECK(fin && pk > 0.05f, "custom table renders badly");
+            // survives save / reload
+            MemoryBlock st; ip.getStateInformation(st);
+            TailformProcessor rp; rp.setStateInformation(st.getData(), (int)st.getSize());
+            CHECK(rp.customName == ip.customName && rp.customTableForUI() != nullptr, "custom table lost in state");
+            return ip.customName;
+        };
+        const int sr = 44100;
+        { std::vector<float> x; for (int fr = 0; fr < 8; ++fr) for (int i = 0; i < 2048; ++i) { float v = 0; for (int h = 1; h <= 1 + fr * 4; ++h) v += std::sin(2 * MathConstants<float>::pi * h * i / 2048.0f) / h; x.push_back(v * 0.5f); }
+          auto f = outDir.getChildFile("wt_clm.wav"); writeWavF32(f, x, sr, 2048); check("Serum wavetable (clm)", f, "wavetable", 8); f.deleteFile(); }
+        { std::vector<float> x; for (int fr = 0; fr < 16; ++fr) for (int i = 0; i < 2048; ++i) x.push_back(std::tanh((1 + fr) * std::sin(2 * MathConstants<float>::pi * i / 2048.0f)) * 0.7f);
+          auto f = outDir.getChildFile("wt_noclm.wav"); writeWavF32(f, x, sr, 0); check("2048-frame table, no clm", f, "wavetable", 16); f.deleteFile(); }
+        { std::vector<float> x(600); for (int i = 0; i < 600; ++i) x[(size_t)i] = i < 200 ? 0.8f : -0.4f;
+          auto f = outDir.getChildFile("single.wav"); writeWavF32(f, x, sr, 0); check("single cycle", f, "single cycle", 0); f.deleteFile(); }
+        { // 808-ish: 55 Hz with a pitch drop at the start and some harmonics
+          std::vector<float> x((size_t)(sr * 3)); double ph = 0;
+          for (size_t i = 0; i < x.size(); ++i) { const double t = (double)i / sr; const double hz = 55.0 * std::pow(2.0, 1.0 * std::exp(-t / 0.04)); ph += hz / sr;
+            x[i] = (float)(0.8 * std::exp(-t / 2.5) * (std::sin(2 * M_PI * ph) + 0.3 * std::sin(4 * M_PI * ph) + 0.15 * std::sin(6 * M_PI * ph))); }
+          auto f = outDir.getChildFile("eight_oh_eight.wav"); writeWavF32(f, x, sr, 0); check("pitched 808 sample", f, "pitched (55 Hz)", 0); f.deleteFile(); }
+        { std::vector<float> x((size_t)(sr * 2)); float lp = 0; for (auto& v : x) { lp += 0.2f * (rng.nextFloat() * 2 - 1 - lp); v = lp; }
+          auto f = outDir.getChildFile("noise.wav"); writeWavF32(f, x, sr, 0); check("noise", f, "unpitched", 0); f.deleteFile(); }
+        { // a plain sample whose length happens to be a multiple of 2048 must not be mistaken for a wavetable
+          std::vector<float> x(2048 * 32); for (auto& v : x) v = rng.nextFloat() * 2 - 1;
+          auto f = outDir.getChildFile("trap.wav"); writeWavF32(f, x, sr, 0); check("noise, 32x2048 long", f, "unpitched", 0); f.deleteFile(); }
+        { String msg; TailformProcessor ip; auto f = outDir.getChildFile("junk.wav"); f.replaceWithText("not audio");
+          CHECK(!ip.importWavetableFile(f, msg), "junk file should fail"); std::printf("  import junk file -> %s\n", msg.toRawUTF8()); f.deleteFile(); }
+    }
+
+    // 7) tempo sync and free-running lanes
+    {
+        tf::Engine e; e.prepare(48000);
+        e.p.morph = tf::Lane{ { 0, 0 }, { 4, 1 } }; e.p.morph.sync = true;
+        std::vector<float> L(48000), R(48000);
+        e.setTransport(120.0, false, 0.0); e.noteOn(36, 1.0f); e.process(L.data(), R.data(), 48000);
+        const float beats = e.uiLaneTime[tf::LaneMorph].load();
+        std::printf("  synced lane after 1 s at 120 BPM: %.3f beats (expect 2)\n", beats);
+        CHECK(std::abs(beats - 2.0f) < 0.01f, "sync timing wrong");
+        e.p.morph.freeRun = true;
+        e.setTransport(174.0, true, 37.5); e.process(L.data(), R.data(), 480);
+        const float ppq = e.uiLaneTime[tf::LaneMorph].load();
+        std::printf("  free + synced lane while playing: %.3f (expect ~37.529, the song position)\n", ppq);
+        CHECK(std::abs(ppq - (37.5f + 480.0f / 48000.0f * 174.0f / 60.0f)) < 0.01f, "free lane not locked to song position");
+        // retriggering a free lane must not reset it
+        e.noteOff(36); e.noteOn(38, 1.0f); e.setTransport(174.0, true, 40.0); e.process(L.data(), R.data(), 48);
+        CHECK(e.uiLaneTime[tf::LaneMorph].load() > 39.9f, "free lane restarted on a new note");
+    }
     // 4) editor snapshot mid-note
     p.loadFactoryPreset(0);
     { double c; run(p, { {0.0, 26, 1.0f} }, 1.3, 512, c); }
@@ -143,6 +216,32 @@ int main(int argc, char** argv)
     }
 
     std::printf("snapshots done\n");
+
+    // 8) optional demo: import any WAVs in <out>/demo_in, play them through "Breathing Tail"
+    {
+        auto files = outDir.getChildFile("demo_in").findChildFiles(File::findFiles, false, "*.wav");
+        files.sort();
+        for (auto& f : files) {
+            TailformProcessor dp; dp.prepareToPlay(48000, 512);
+            dp.loadFactoryPreset(0);
+            String msg; dp.importWavetableFile(f, msg);
+            std::printf("  demo import %s\n", msg.toRawUTF8());
+            double c; auto out = run(dp, { {0.0, 26, 1.0f}, {3.4, 26, 0}, {4.3, 24, 1.0f}, {7.7, 24, 0}, {8.6, 22, 1.0f}, {12.0, 22, 0} }, 13.0, 512, c);
+            out.applyGain(0.891f / std::max(0.001f, out.getMagnitude(0, out.getNumSamples())));
+            writeWav(outDir.getChildFile("demo_" + f.getFileNameWithoutExtension() + ".wav"), out);
+        }
+        if (!files.isEmpty()) { // screenshot: custom table + a beat-synced looping lane
+            TailformProcessor sp; sp.prepareToPlay(48000, 512);
+            sp.loadFactoryPreset(3); // Looping Tail (synced lanes)
+            String msg; sp.importWavetableFile(files[0], msg);
+            double c; run(sp, { {0.0, 26, 1.0f} }, 1.7, 512, c);
+            std::unique_ptr<AudioProcessorEditor> ed(sp.createEditor());
+            for (int k = 0; k < 5; ++k) MessageManager::getInstance()->runDispatchLoopUntil(40);
+            auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+            FileOutputStream os(outDir.getChildFile("ui_import_sync.png")); os.setPosition(0); os.truncate();
+            PNGImageFormat().writeImageToStream(img, os);
+        }
+    }
     // 5) click storm: put the editor in a real window and send real mouse events everywhere
     {
         std::unique_ptr<AudioProcessorEditor> ed(p.createEditor());

@@ -60,7 +60,7 @@ int main(int argc, char** argv)
     for (auto& fp : factoryPresets()) {
         ++idx;
         const auto seq = pattern(fp.category, fp.name);
-        Engine e; e.p = fp.p; e.prepare((float)sr);
+        Engine e; e.p = fp.p; e.prepare((float)sr); e.setTransport(140.0, false, 0.0);
         const float spb = 60.0f / 140.0f;
         float endT = 0; for (auto& n : seq) endT = std::max(endT, (n.start + n.len) * spb);
         const int total = (int)((endT + 1.5f) * sr);
