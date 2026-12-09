@@ -574,7 +574,7 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.ampLane = Lane{ {0, 0.0f}, {2.0f, 1.0f, 4.0f}, {2.01f, 0.0f} }; p.ampLane.sync = true;
       p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 300}, {2.0f, 2500, 3.0f} }; p.filterHz.sync = true; p.filterQ = 1.2f;
       p.fx.chorusMix = 0.5f; p.splitHz = 120; p.sustain = 1.0f; p.release = 0.02f;
-      add("REVERSE", "Reverse Reese 1/2", p); }
+      add("REVERSE", "Reverse Reese Half", p); }
     { Params p = base(); p.table = 3; p.morph = Lane{ {0, 0.5f} }; p.unison = 3; p.detuneCents = 8; p.toneLevel = 0.55f; p.punchSemis = 5; p.punchTime = 0.03f;
       p.ampLane = Lane{ {0, 1.0f}, {0.11f, 1.0f}, {0.125f, 0.0f}, {0.24f, 0.0f}, {0.25f, 1.0f} }; p.ampLane.loop = true; p.ampLane.sync = true; // 1/16 gate
       p.drive = Lane{ {0, 0.4f} }; p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 800} }; p.filterQ = 3; p.splitHz = 0; p.sustain = 0.9f;

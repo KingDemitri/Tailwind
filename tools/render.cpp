@@ -70,6 +70,51 @@ static std::vector<Note> pattern(const std::string& cat, const std::string& name
         return cat == "808" ? std::vector<Note>{ {0, 1.5f, 26, 1}, {1.5f, 1.5f, 26, 0.9f}, {3, 0.5f, 26, 1}, {3.5f, 2.5f, 31, 1}, {5.5f, 2.5f, 26, 1},
                                                  {8, 1.5f, 26, 1}, {9.5f, 1.5f, 29, 0.9f}, {11, 1, 24, 1}, {12, 4, 26, 1} }
                             : std::vector<Note>{ {0, 3, 26, 1}, {4, 1, 26, 0.9f}, {5, 1, 29, 1}, {6, 2, 24, 1}, {8, 4, 22, 1} };
+    if (cat == "ACID") { // 16ths with slides (overlaps) and accents (velocity 1)
+        std::vector<Note> s;
+        const int notes[16] = { 24, 24, 36, 24, 27, 24, 31, 36, 24, 24, 34, 24, 29, 31, 24, 36 };
+        const bool slide[16] = { 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0 };
+        const bool acc[16]   = { 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0 };
+        for (int rep = 0; rep < 4; ++rep) for (int i = 0; i < 16; ++i)
+            s.push_back({ rep * 4 + i * 0.25f, slide[i] ? 0.3f : 0.18f, notes[i], acc[i] ? 1.0f : 0.6f });
+        return s;
+    }
+    if (cat == "PSY") { // kick - bass - bass - bass
+        std::vector<Note> s;
+        for (int beat = 0; beat < 16; ++beat) for (int k = 1; k < 4; ++k)
+            s.push_back({ beat + k * 0.25f, 0.2f, beat % 8 >= 6 ? 26 : 24, k == 1 ? 0.95f : 0.7f });
+        return s;
+    }
+    if (cat == "HARDSTYLE") {
+        std::vector<Note> s;
+        if (name.find("Reverse") != std::string::npos) { for (int b = 0; b < 16; ++b) s.push_back({ b + 0.5f, 0.5f, b % 8 < 4 ? 26 : 29, 1 }); return s; }
+        const int mel[8] = { 26, 26, 26, 29, 31, 31, 29, 24 };
+        for (int b = 0; b < 16; ++b) s.push_back({ (float)b, 0.6f, mel[b % 8], 1 });
+        return s;
+    }
+    if (cat == "BAILE FUNK") { // tamborzao-style accents
+        std::vector<Note> s;
+        const float hits[] = { 0, 0.75f, 1.5f, 2.0f, 2.75f, 3.5f };
+        const int nn[] = { 26, 26, 29, 26, 24, 31 };
+        for (int bar = 0; bar < 4; ++bar) for (int i = 0; i < 6; ++i) s.push_back({ bar * 4 + hits[i], i == 5 ? 0.9f : 0.5f, nn[i], 1 });
+        return s;
+    }
+    if (cat == "80s") { // eighth-note octave line
+        std::vector<Note> s; const int root[4] = { 24, 24, 20, 22 };
+        for (int bar = 0; bar < 4; ++bar) for (int i = 0; i < 8; ++i) s.push_back({ bar * 4 + i * 0.5f, 0.38f, root[bar] + (i % 2 ? 12 : 0), 0.85f });
+        return s;
+    }
+    if (cat == "HYPERPOP")
+        return { {0, 0.7f, 29, 1}, {1, 0.4f, 29, 1}, {1.5f, 0.9f, 34, 1}, {3, 0.5f, 31, 1}, {4, 0.7f, 29, 1}, {5, 0.4f, 36, 1}, {5.5f, 1.2f, 24, 1},
+                 {8, 0.7f, 29, 1}, {9, 0.4f, 29, 1}, {9.5f, 0.9f, 34, 1}, {11, 0.5f, 31, 1}, {12, 3, 24, 1} };
+    if (cat == "REVERSE")
+        return { {0, 1.8f, 26, 1}, {2, 1.8f, 26, 1}, {4, 1.8f, 29, 1}, {6, 1.8f, 24, 1}, {8, 0.5f, 26, 1}, {8.5f, 0.5f, 26, 1}, {9, 3, 26, 1} };
+    if (cat == "NOISE" || cat == "AMP & DRIVE" || cat == "ROLLERS & REESE") {
+        std::vector<Note> s;
+        float pat[][4] = { {0,0.9f,26,1},{1,0.4f,26,0.8f},{1.5f,0.9f,29,1},{2.5f,1.4f,24,1},{4,0.9f,26,1},{5,0.4f,31,0.8f},{5.5f,2.4f,22,1} };
+        for (int rep = 0; rep < 2; ++rep) for (auto& n : pat) s.push_back({ rep * 8 + n[0], n[1], (int)n[2], n[3] });
+        return s;
+    }
     // long held notes for everything tail-oriented
     return { {0, 8, 26, 1}, {10, 8, 24, 1}, {20, 4, 22, 1}, {24, 4, 29, 1} };
 }
@@ -109,7 +154,7 @@ int main(int argc, char** argv)
         float pk = 1e-9f; for (int i = 0; i < total; ++i) pk = std::max({ pk, std::abs(L[i]), std::abs(R[i]) });
         const float g = 0.891f / pk; // normalise to -1 dBFS
         for (int i = 0; i < total; ++i) { L[i] *= g; R[i] *= g; }
-        std::string fname = fp.name; for (auto& c : fname) if (c == ' ') c = '_';
+        std::string fname = fp.name; for (auto& c : fname) if (c == ' ' || c == '/' || c == '&') c = '_';
         char num[16]; std::snprintf(num, sizeof num, "%02d_", idx);
         writeWav(outDir + "/" + num + fname + ".wav", L, R, sr);
         std::printf("%-22s %.1fs  raw peak %.2f\n", fp.name.c_str(), total / (float)sr, pk);

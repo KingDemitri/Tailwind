@@ -476,7 +476,15 @@ double TailformProcessor::getTailLengthSeconds() const
 {
     const double release = apvts.getRawParameterValue(ids::release)->load() * 0.001;
     const double space = apvts.getRawParameterValue(ids::spaceMix)->load() > 0.0f ? apvts.getRawParameterValue(ids::spaceDecay)->load() : 0.0;
-    return juce::jmax(0.5, release + space + 0.2);
+    double delay = 0.0;
+    if (apvts.getRawParameterValue("delayMix")->load() > 0.0f) { // repeats until they've fallen 60 dB
+        const bool synced = apvts.getRawParameterValue("delaySync")->load() > 0.5f;
+        const double t = synced ? tf::delaySyncBeats((int)apvts.getRawParameterValue("delayDiv")->load()) * 60.0 / juce::jmax(20.0, lastBpm.load())
+                                : apvts.getRawParameterValue("delayTime")->load() * 0.001;
+        const double fb = juce::jlimit(0.01, 0.95, (double)apvts.getRawParameterValue("delayFeedback")->load());
+        delay = juce::jmin(12.0, t * (1.0 + std::log(1e-3) / std::log(fb)));
+    }
+    return juce::jmax(0.5, release + space + delay + 0.2);
 }
 
 // ---------------- scenes ----------------
