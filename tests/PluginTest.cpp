@@ -131,6 +131,34 @@ int main(int argc, char** argv)
 
     std::printf("state + preset tests done\n");
 
+    // 17) processing order: encoding, moving blocks, and that the order really changes the sound
+    {
+        Random rr(7);
+        bool roundTrip = true;
+        for (int i = 0; i < 2000; ++i) { const int c = rr.nextInt(tf::NumChainOrders); if (tf::encodeChain(tf::decodeChain(c)) != c) roundTrip = false; }
+        CHECK(roundTrip, "chain order does not survive encode/decode");
+        CHECK(tf::encodeChain(tf::defaultChain()) == 0, "default chain is not code 0");
+        auto o = tf::moveBlock(tf::defaultChain(), tf::BlkPhaser, 0);
+        CHECK(o[0] == tf::BlkPhaser && o[1] == tf::BlkGritA, "moveBlock to the front failed");
+        auto renderOrder = [](const tf::ChainOrder& ord) {
+            tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+            e.p.chain = ord; e.p.fx.phaserMode = tf::PhaserMode::Free; e.p.fx.phaserMix = 1; e.p.drive = tf::Lane{ { 0, 0.8f } };
+            e.p.fx.spaceMix = 0.5f;
+            e.noteOn(36, 1); std::vector<float> L(48000), R(48000);
+            e.process(L.data(), R.data(), 24000); e.noteOff(36); e.process(L.data() + 24000, R.data() + 24000, 24000);
+            return L;
+        };
+        const auto a = renderOrder(tf::defaultChain());
+        const auto b = renderOrder(tf::moveBlock(tf::defaultChain(), tf::BlkPhaser, 0));      // phaser into the grit
+        const auto c = renderOrder(tf::moveBlock(tf::defaultChain(), tf::BlkEnv, tf::NumBlocks - 1)); // reverb gated with the note
+        double dab = 0, tailA = 0, tailC = 0;
+        for (size_t i = 0; i < a.size(); ++i) dab = std::max(dab, (double)std::abs(a[i] - b[i]));
+        for (size_t i = 40000; i < a.size(); ++i) { tailA += a[i] * a[i]; tailC += c[i] * c[i]; }
+        std::printf("order: phaser-first differs by %.3f; reverb tail %.4f (normal) vs %.6f (gated)\n", dab, std::sqrt(tailA), std::sqrt(tailC));
+        CHECK(dab > 0.01, "moving the phaser did not change the sound");
+        CHECK(tailC < tailA * 0.05, "space before ENV should be gated with the note");
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;
@@ -497,8 +525,8 @@ int main(int argc, char** argv)
             const float texLevel = tp.apvts.getRawParameterValue(ids::texLevel)->load();
             auto level = [&](bool texOn, bool bodyOn) {
                 set(ids::texLevel, texOn ? texLevel : 0.0f); set(ids::toneLevel, bodyOn ? 0.5f : 0.0f);
-                double c; auto out = run(tp, { {0.0, 36, 1.0f}, {0.6, 36, 0} }, 1.0, 256, c);
-                const float l = out.getRMSLevel(0, 4800, 24000), r = out.getRMSLevel(1, 4800, 24000);
+                double c; auto out = run(tp, { {0.0, 36, 1.0f}, {2.0, 36, 0} }, 2.2, 256, c);
+                const float l = out.getRMSLevel(0, 4800, 91200), r = out.getRMSLevel(1, 4800, 91200);
                 return Decibels::gainToDecibels(std::sqrt(0.5f * (l * l + r * r)));
             };
             set(ids::toneLevel, 0.5f);
@@ -653,6 +681,7 @@ int main(int argc, char** argv)
             fn(c); for (auto* ch : c->getChildren()) walk(ch, fn);
         };
         auto rectOf = [&](Component* c) { return ed->getLocalArea(c, c->getLocalBounds()).toFloat(); };
+        FlowStrip* strip = nullptr;
         TextButton* gritTab = nullptr; Slider* punch = nullptr; ComboBox* modeBox = nullptr; std::vector<TextButton*> pageTabs;
         std::vector<Rectangle<float>> skip, tabs;
         walk(ed.get(), [&](Component* c) {
@@ -663,6 +692,7 @@ int main(int argc, char** argv)
                 if (b->getRadioGroupId() == 88) pageTabs.push_back(b);
                 if (t == "IMPORT" || t == "SAVE" || t == "LOAD SAMPLE") skip.push_back(rectOf(b).expanded(2)); // open OS file dialogs
             }
+            if (auto* fs = dynamic_cast<FlowStrip*>(c)) strip = fs;
             if (auto* k = dynamic_cast<Knob*>(c)) if (k->name.getText() == "PUNCH" && punch == nullptr) punch = &k->slider;
             if (auto* cb = dynamic_cast<ChoiceBox*>(c)) if (cb->name.getText() == "MODE" && modeBox == nullptr && cb->isShowing()) modeBox = &cb->box;
         });
@@ -680,6 +710,26 @@ int main(int argc, char** argv)
             const int popupsBefore = popupClicks;
             click(rectOf(modeBox).getCentre(), LB);
             CHECK(popupClicks > popupsBefore, "clicking a dropdown did not open its menu");
+        }
+        CHECK(strip != nullptr, "flow strip not found");
+        if (strip != nullptr) {
+            // the strip: drag PHASER to the front, toggle GRIT's dot, click SPACE to jump to its page
+            auto at = [&](int id, float dx = 0.0f) { auto r = strip->itemBounds(id); return ed->getLocalPoint(strip, r.getCentre().translated(dx, 0.0f)); };
+            const auto from = at(tf::BlkPhaser), to = ed->getLocalPoint(strip, strip->itemBounds(tf::BlkGritA).getPosition().translated(4.0f, 10.0f));
+            send(ed->getPeer(), from, ModifierKeys()); send(ed->getPeer(), from, LB);
+            for (int k = 1; k <= 12; ++k) send(ed->getPeer(), from + (to - from) * ((float)k / 12.0f), LB);
+            send(ed->getPeer(), to, ModifierKeys()); pump();
+            const auto ord = tf::decodeChain((int)std::lround(cp.apvts.getRawParameterValue("chainOrder")->load()));
+            CHECK(ord[0] == tf::BlkPhaser, "dragging PHASER to the front did not reorder the chain");
+            const float gritOn = cp.apvts.getRawParameterValue("onGrit")->load();
+            const auto dot = ed->getLocalPoint(strip, strip->itemBounds(tf::BlkGritA).getPosition().translated(11.0f, strip->itemBounds(tf::BlkGritA).getHeight() * 0.5f));
+            click(dot, LB);
+            CHECK(std::abs(cp.apvts.getRawParameterValue("onGrit")->load() - gritOn) > 0.5f, "clicking GRIT's dot did not switch it");
+            click(dot, LB);
+            click(at(tf::BlkSpace), LB);
+            CHECK(pageTabs.size() == 3 && pageTabs[2]->getToggleState(), "clicking SPACE did not jump to the FX page");
+            if (auto* prm = cp.apvts.getParameter("chainOrder")) prm->setValueNotifyingHost(0.0f);
+            std::printf("strip: drag reorders, dot toggles, click jumps\n");
         }
         int clicks = 0;
         CHECK(pageTabs.size() >= 2, "page tabs not found");

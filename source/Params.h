@@ -25,6 +25,56 @@ TF_ID(eqLowGain) TF_ID(eqLowFreq) TF_ID(eqMidGain) TF_ID(eqMidFreq) TF_ID(eqMidQ
 #undef TF_ID
 }
 
+// ---- newer parameters are declared once here: layout + engine binding in one place
+struct ExtraParam
+{
+    enum Kind { Float, Choice, Bool, Int } kind;
+    const char* id; const char* name;
+    float lo, hi, def, centre; const char* unit;
+    juce::StringArray choices; bool automatable;
+    float (*get)(const tf::Params&);
+    void  (*set)(tf::Params&, float);
+};
+
+inline const std::vector<ExtraParam>& extraParams()
+{
+    using P = tf::Params;
+    static const std::vector<ExtraParam> list = [] {
+        std::vector<ExtraParam> v;
+        auto fl = [&](const char* id, const char* name, float lo, float hi, float def, float centre, const char* unit,
+                      float (*g)(const P&), void (*st)(P&, float)) { v.push_back({ ExtraParam::Float, id, name, lo, hi, def, centre, unit, {}, true, g, st }); };
+        auto ch = [&](const char* id, const char* name, juce::StringArray opts, int def,
+                      float (*g)(const P&), void (*st)(P&, float)) { v.push_back({ ExtraParam::Choice, id, name, 0, (float)opts.size() - 1, (float)def, 0, "", opts, true, g, st }); };
+        auto bo = [&](const char* id, const char* name, bool def,
+                      float (*g)(const P&), void (*st)(P&, float)) { v.push_back({ ExtraParam::Bool, id, name, 0, 1, def ? 1.0f : 0.0f, 0, "", { "Off", "On" }, true, g, st }); };
+        (void)fl; (void)ch;
+
+        // processing order (one integer per order) + each block's on/off dot
+        v.push_back({ ExtraParam::Int, "chainOrder", "Processing Order", 0, (float)(tf::NumChainOrders - 1), 0, 0, "", {}, false,
+                      [](const P& p) { return (float)tf::encodeChain(p.chain); },
+                      [](P& p, float x) { p.chain = tf::decodeChain((int)std::lround(x)); } });
+#define TF_BLOCK_ON(blk, idStr, label, def) \
+        bo(idStr, label, def, [](const P& p) { return p.blockOn[(size_t)tf::blk] ? 1.0f : 0.0f; }, [](P& p, float x) { p.blockOn[(size_t)tf::blk] = x > 0.5f; });
+        TF_BLOCK_ON(BlkGritA, "onGrit", "Grit On", true)
+        TF_BLOCK_ON(BlkFilter, "onFilter", "Filter On", true)
+        TF_BLOCK_ON(BlkGritB, "onGrit2", "Grit 2 On", false)
+        TF_BLOCK_ON(BlkAmp, "onAmp", "Amp On", false)
+        TF_BLOCK_ON(BlkPhaser, "onPhaser", "Phaser On", true)
+        TF_BLOCK_ON(BlkChorus, "onChorus", "Chorus On", true)
+        TF_BLOCK_ON(BlkDelay, "onDelay", "Delay On", true)
+        TF_BLOCK_ON(BlkSpace, "onSpace", "Space On", true)
+#undef TF_BLOCK_ON
+        return v;
+    }();
+    return list;
+}
+
+inline juce::String blockOnId(int blk)
+{
+    static const char* idsOn[tf::NumBlocks] = { "onGrit", "onFilter", "onGrit2", "", "onAmp", "onPhaser", "onChorus", "onDelay", "onSpace" };
+    return idsOn[blk];
+}
+
 inline juce::StringArray tableNames()
 {
     juce::StringArray s;
@@ -157,6 +207,18 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     fl(ids::glue, "Glue", 0, 1, 0.3f);
     fl(ids::monoBelow, "Mono Below", 0, 300, 100, 0, "Hz");
     fl(ids::outGain, "Output", -24, 6, -3, 0, "dB");
+
+    for (auto& e : extraParams()) {
+        switch (e.kind) {
+            case ExtraParam::Float: fl(e.id, e.name, e.lo, e.hi, e.def, e.centre, e.unit); break;
+            case ExtraParam::Choice: ch(e.id, e.name, e.choices, (int)e.def); break;
+            case ExtraParam::Bool: bo(e.id, e.name, e.def > 0.5f); break;
+            case ExtraParam::Int:
+                l.add(std::make_unique<AudioParameterInt>(ParameterID { e.id, 1 }, e.name, (int)e.lo, (int)e.hi, (int)e.def,
+                                                          AudioParameterIntAttributes().withAutomatable(e.automatable)));
+                break;
+        }
+    }
     return l;
 }
 
@@ -175,6 +237,7 @@ struct ParamRefs
         *phaserDepth, *phaserFeedback, *phaserMix, *chorusMix, *chorusRate, *chorusDepth, *spaceMix, *spaceSize, *spaceDecay,
         *spaceDamp, *spacePreDelay, *spaceDuck, *eqLowGain, *eqLowFreq, *eqMidGain, *eqMidFreq, *eqMidQ, *eqHighGain,
         *eqHighFreq, *eqHighCut;
+    std::vector<std::atomic<float>*> extra; // same order as extraParams()
 
     void init(juce::AudioProcessorValueTreeState& s)
     {
@@ -205,6 +268,7 @@ struct ParamRefs
         spaceDecay = g(ids::spaceDecay); spaceDamp = g(ids::spaceDamp); spacePreDelay = g(ids::spacePreDelay); spaceDuck = g(ids::spaceDuck);
         eqLowGain = g(ids::eqLowGain); eqLowFreq = g(ids::eqLowFreq); eqMidGain = g(ids::eqMidGain); eqMidFreq = g(ids::eqMidFreq);
         eqMidQ = g(ids::eqMidQ); eqHighGain = g(ids::eqHighGain); eqHighFreq = g(ids::eqHighFreq); eqHighCut = g(ids::eqHighCut);
+        for (auto& e : extraParams()) extra.push_back(g(e.id));
     }
 
     // audio thread: copy scalar values into the engine params (lanes are handled separately)
@@ -246,6 +310,8 @@ struct ParamRefs
         f.spacePreDelay = v(spacePreDelay) * 0.001f; f.spaceDuck = v(spaceDuck);
         f.eqLowGain = v(eqLowGain); f.eqLowFreq = v(eqLowFreq); f.eqMidGain = v(eqMidGain); f.eqMidFreq = v(eqMidFreq);
         f.eqMidQ = v(eqMidQ); f.eqHighGain = v(eqHighGain); f.eqHighFreq = v(eqHighFreq); f.eqHighCut = v(eqHighCut);
+        const auto& ex = extraParams();
+        for (size_t i = 0; i < ex.size(); ++i) ex[i].set(p, v(extra[i]));
     }
 };
 
@@ -290,6 +356,7 @@ inline void writeParamsToState(juce::AudioProcessorValueTreeState& s, const tf::
     set(ids::spacePreDelay, f.spacePreDelay * 1000); set(ids::spaceDuck, f.spaceDuck);
     set(ids::eqLowGain, f.eqLowGain); set(ids::eqLowFreq, f.eqLowFreq); set(ids::eqMidGain, f.eqMidGain); set(ids::eqMidFreq, f.eqMidFreq);
     set(ids::eqMidQ, f.eqMidQ); set(ids::eqHighGain, f.eqHighGain); set(ids::eqHighFreq, f.eqHighFreq); set(ids::eqHighCut, f.eqHighCut);
+    for (auto& e : extraParams()) set(e.id, e.get(p));
 }
 
 // message thread: push only the scene-able fields (one scene's sound) into the plugin parameters
@@ -308,6 +375,7 @@ inline void writePatchToState(juce::AudioProcessorValueTreeState& s, const tf::S
     set(ids::texLevel, t.level); set(ids::texSemi, t.semi); set(ids::texMorph, t.morph); set(ids::texShift, t.shiftHz);
     set(ids::texRing, t.ring); set(ids::texRingRatio, t.ringRatio); set(ids::texResoMix, t.resoMix); set(ids::texResoDecay, t.resoDecay);
     set(ids::texFold, t.fold); set(ids::texCrush, t.crush); set(ids::texChop, t.chop); set(ids::texFxSend, t.fxSend);
+    set("chainOrder", (float)tf::encodeChain(tmp.chain));
 }
 
 // the texture parameters (for Randomize / Nudge / Undo)

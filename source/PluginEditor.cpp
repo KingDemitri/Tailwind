@@ -165,7 +165,7 @@ void Panel::paint(Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced(0.5f);
     g.setColour(pal::panel); g.fillRoundedRectangle(r, 8.0f);
-    g.setColour(pal::border); g.drawRoundedRectangle(r, 8.0f, 1.0f);
+    g.setColour(pal::border.interpolatedWith(pal::accent, flashAmt)); g.drawRoundedRectangle(r, 8.0f, 1.0f + 1.5f * flashAmt);
     g.setColour(pal::accent); g.setFont(pal::font(13.0f, true));
     g.drawText(title, 14, 6, getWidth() - 28, 18, Justification::left);
 }
@@ -860,17 +860,21 @@ void UndoArrowButton::paintButton(Graphics& g, bool over, bool down)
     g.setColour(pal::panel.brighter(down ? 0.25f : over ? 0.12f : 0.05f));
     g.fillRoundedRectangle(r, 5.0f);
     const auto col = isEnabled() ? (over ? pal::accent : pal::text) : pal::text.withAlpha(0.25f);
-    const float cx = r.getCentreX(), cy = r.getCentreY() + 2.0f, rad = r.getHeight() * 0.22f;
-    Path arc; // a 3/4 turn ending in an arrow head
-    const float a0 = isRedo ? -MathConstants<float>::pi * 0.15f : MathConstants<float>::pi * 0.15f;
-    const float a1 = isRedo ? MathConstants<float>::pi * 1.25f : -MathConstants<float>::pi * 1.25f;
-    arc.addCentredArc(cx, cy, rad, rad, 0.0f, a1, a0, true);
-    g.setColour(col);
-    g.strokePath(arc, PathStrokeType(2.2f, PathStrokeType::curved, PathStrokeType::rounded));
-    const float ex = cx + rad * std::sin(a1), ey = cy - rad * std::cos(a1);
-    const float dir = isRedo ? 1.0f : -1.0f;
+    // a U-turn arrow: head on the left (undo) or right (redo), drawn for undo and mirrored for redo
+    const float cx = r.getCentreX(), cy = r.getCentreY(), u = r.getHeight() * 0.11f;
+    Path p;
+    p.startNewSubPath(cx - 3.2f * u, cy - 1.6f * u);
+    p.lineTo(cx + 1.2f * u, cy - 1.6f * u);
+    p.addCentredArc(cx + 1.2f * u, cy + 0.4f * u, 2.0f * u, 2.0f * u, 0.0f, 0.0f, MathConstants<float>::pi, false);
+    p.lineTo(cx - 1.0f * u, cy + 2.4f * u);
     Path head;
-    head.addTriangle(ex - 5.0f * dir, ey - 5.0f, ex + 4.0f * dir, ey, ex - 5.0f * dir, ey + 5.0f);
+    head.addTriangle(cx - 4.6f * u, cy - 1.6f * u, cx - 2.6f * u, cy - 3.3f * u, cx - 2.6f * u, cy + 0.1f * u);
+    if (isRedo) {
+        const auto flip = AffineTransform::scale(-1.0f, 1.0f, cx, cy);
+        p.applyTransform(flip); head.applyTransform(flip);
+    }
+    g.setColour(col);
+    g.strokePath(p, PathStrokeType(2.0f, PathStrokeType::curved, PathStrokeType::rounded));
     g.fillPath(head);
 }
 
@@ -960,6 +964,172 @@ void PresetBar::resized()
     saveBtn.setBounds(right.removeFromRight(76));
 }
 
+// ============================================================ flow strip
+FlowStrip::FlowStrip(TailformProcessor& p) : proc(p) {}
+
+tf::ChainOrder FlowStrip::order() const
+{
+    return tf::decodeChain((int)std::lround(proc.apvts.getRawParameterValue("chainOrder")->load()));
+}
+
+// fixed chips (SUB, SPLIT, EQ) plus the nine movable blocks, laid out left to right
+std::vector<FlowStrip::Item> FlowStrip::layoutItems() const
+{
+    std::vector<Item> v;
+    const float h = (float)getHeight() - 6.0f, y = 3.0f;
+    float x = 4.0f;
+    auto add = [&](int id, float w) { v.push_back({ id, { x, y, w, h } }); x += w + 6.0f; };
+    add(-1, 58); add(-2, 66);
+    x += 16.0f; // room for the arrow into the chain
+    const auto o = order();
+    const float fixedRight = 70.0f + 10.0f;
+    const float avail = (float)getWidth() - x - fixedRight - 16.0f;
+    const float envW = 52.0f, w = (avail - envW - 6.0f * (tf::NumBlocks - 1)) / (float)(tf::NumBlocks - 1);
+    for (auto b : o) add(b, b == tf::BlkEnv ? envW : w);
+    x += 10.0f;
+    add(-3, 62);
+    return v;
+}
+
+int FlowStrip::hitItem(Point<float> pt, bool& onDot) const
+{
+    onDot = false;
+    for (auto& it : layoutItems())
+        if (it.r.contains(pt)) {
+            onDot = it.id >= 0 && it.id != tf::BlkEnv && pt.x < it.r.getX() + 20.0f;
+            return it.id;
+        }
+    return -99;
+}
+
+int FlowStrip::insertPosFor(float x) const
+{
+    int pos = 0;
+    for (auto& it : layoutItems()) {
+        if (it.id < 0) continue;
+        if (x > it.r.getCentreX()) ++pos;
+    }
+    return pos;
+}
+
+void FlowStrip::tick()
+{
+    bool changed = false;
+    for (int b = 0; b < tf::NumBlocks; ++b) {
+        const float lvl = proc.engine().uiBlockLevel[(size_t)b].load(std::memory_order_relaxed);
+        const float target = jlimit(0.0f, 1.0f, std::sqrt(lvl) * 1.2f);
+        const float nv = glow[(size_t)b] + (target - glow[(size_t)b]) * 0.35f;
+        if (std::abs(nv - glow[(size_t)b]) > 0.004f) { glow[(size_t)b] = nv; changed = true; }
+    }
+    if (changed) repaint();
+}
+
+void FlowStrip::paint(Graphics& g)
+{
+    const auto items = layoutItems();
+    auto on = [&](int b) { const auto id = blockOnId(b); return id.isEmpty() || proc.apvts.getRawParameterValue(id)->load() > 0.5f; };
+    g.setFont(pal::font(12.5f, true));
+    // connecting line
+    g.setColour(pal::border.brighter(0.2f));
+    g.fillRect(4.0f, (float)getHeight() * 0.5f - 1.0f, (float)getWidth() - 8.0f, 2.0f);
+    for (auto& it : items) {
+        if (dragging && it.id == pressed) continue; // drawn under the mouse instead
+        auto r = it.r;
+        if (it.id < 0) { // fixed chips
+            g.setColour(pal::bg); g.fillRoundedRectangle(r, 5.0f);
+            g.setColour(pal::border); g.drawRoundedRectangle(r, 5.0f, 1.0f);
+            g.setColour(hover == it.id ? pal::text : pal::dim);
+            g.drawText(it.id == -1 ? "SUB" : it.id == -2 ? "SPLIT" : "EQ", r, Justification::centred);
+            continue;
+        }
+        if (it.id == tf::BlkEnv) { // the note envelope: a diamond-ish marker, movable
+            Path d; const auto c = r.getCentre(); const float hw = r.getWidth() * 0.5f, hh = r.getHeight() * 0.5f;
+            d.startNewSubPath(c.x - hw, c.y); d.lineTo(c.x - hw + 8, c.y - hh); d.lineTo(c.x + hw - 8, c.y - hh);
+            d.lineTo(c.x + hw, c.y); d.lineTo(c.x + hw - 8, c.y + hh); d.lineTo(c.x - hw + 8, c.y + hh); d.closeSubPath();
+            g.setColour(pal::panelHi); g.fillPath(d);
+            g.setColour(hover == it.id ? pal::accent : pal::lane(0).withAlpha(0.8f)); g.strokePath(d, PathStrokeType(1.2f));
+            g.setColour(pal::text); g.drawText("ENV", r, Justification::centred);
+            continue;
+        }
+        const bool isOn = on(it.id);
+        const float gl = isOn ? glow[(size_t)it.id] : 0.0f;
+        g.setColour(pal::panelHi.interpolatedWith(pal::accent, 0.28f * gl)); g.fillRoundedRectangle(r, 5.0f);
+        g.setColour(hover == it.id ? pal::accent : pal::border.interpolatedWith(pal::accent, 0.6f * gl));
+        g.drawRoundedRectangle(r, 5.0f, 1.0f);
+        const auto dot = Rectangle<float>(r.getX() + 7.0f, r.getCentreY() - 4.5f, 9.0f, 9.0f);
+        g.setColour(isOn ? pal::accent : pal::track); g.fillEllipse(dot);
+        g.setColour(isOn ? pal::text : pal::dim.withAlpha(0.6f));
+        g.drawText(tf::blockName(it.id), r.withTrimmedLeft(18.0f), Justification::centred);
+    }
+    if (dragging && pressed >= 0) {
+        // insertion marker + the block following the mouse
+        float mx = -1;
+        int pos = 0;
+        for (auto& it : items) {
+            if (it.id < 0 || it.id == pressed) continue;
+            if (pos == dropPos) { mx = it.r.getX() - 3.0f; break; }
+            ++pos;
+        }
+        if (mx < 0) for (auto& it : items) if (it.id >= 0 && it.id != pressed) mx = it.r.getRight() + 3.0f;
+        g.setColour(pal::accent); g.fillRect(mx - 1.5f, 1.0f, 3.0f, (float)getHeight() - 2.0f);
+        for (auto& it : items)
+            if (it.id == pressed) {
+                auto r = it.r.withCentre({ dragX, it.r.getCentreY() });
+                g.setColour(pal::accent.withAlpha(0.35f)); g.fillRoundedRectangle(r, 5.0f);
+                g.setColour(pal::accent); g.drawRoundedRectangle(r, 5.0f, 1.5f);
+                g.setColour(pal::text); g.drawText(tf::blockName(it.id), r, Justification::centred);
+            }
+    }
+}
+
+void FlowStrip::mouseMove(const MouseEvent& e)
+{
+    bool dot; const int h = hitItem(e.position, dot);
+    if (h != hover) { hover = h; repaint(); }
+    setMouseCursor(h >= 0 && !dot ? MouseCursor::DraggingHandCursor : h != -99 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+}
+
+void FlowStrip::mouseDown(const MouseEvent& e)
+{
+    pressed = hitItem(e.position, pressOnDot);
+    dragging = false;
+}
+
+void FlowStrip::mouseDrag(const MouseEvent& e)
+{
+    if (pressed < 0 || pressOnDot) return;
+    if (!dragging && e.getDistanceFromDragStart() < 6) return; // ordinary clicks never move anything
+    dragging = true;
+    dragX = e.position.x;
+    // position among the other blocks
+    int pos = 0;
+    for (auto& it : layoutItems()) if (it.id >= 0 && it.id != pressed && e.position.x > it.r.getCentreX()) ++pos;
+    dropPos = pos;
+    repaint();
+}
+
+void FlowStrip::mouseUp(const MouseEvent& e)
+{
+    if (dragging && pressed >= 0) {
+        const auto o = tf::moveBlock(order(), pressed, dropPos);
+        if (auto* prm = proc.apvts.getParameter("chainOrder")) {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost(prm->convertTo0to1((float)tf::encodeChain(o)));
+            prm->endChangeGesture();
+        }
+    } else if (pressed != -99 && e.getDistanceFromDragStart() < 6) {
+        if (pressOnDot) {
+            if (auto* prm = proc.apvts.getParameter(blockOnId(pressed))) {
+                prm->beginChangeGesture();
+                prm->setValueNotifyingHost(prm->getValue() > 0.5f ? 0.0f : 1.0f);
+                prm->endChangeGesture();
+            }
+        } else if (onJump) onJump(pressed);
+    }
+    dragging = false; pressed = -99; dropPos = -1;
+    repaint();
+}
+
 // ============================================================ editor
 Knob& TailformEditor::knob(const String& id, const String& label, bool bipolar)
 {
@@ -968,12 +1138,13 @@ Knob& TailformEditor::knob(const String& id, const String& label, bool bipolar)
 }
 
 TailformEditor::TailformEditor(TailformProcessor& p)
-    : AudioProcessorEditor(&p), proc(p), presetBar(p), laneEditor(p), waveView(p), sceneStrip(p, p.apvts)
+    : AudioProcessorEditor(&p), proc(p), presetBar(p), flowStrip(p), laneEditor(p), waveView(p), sceneStrip(p, p.apvts)
 {
     const float savedScale = jlimit(0.6f, 1.6f, proc.editorScale.load()); // read before setResizable() can resize us
     content.setLookAndFeel(&look);
     addAndMakeVisible(content);
     content.addAndMakeVisible(presetBar);
+    content.addAndMakeVisible(flowStrip);
     content.addAndMakeVisible(laneEditor);
     content.addAndMakeVisible(waveView);
     content.addAndMakeVisible(sceneStrip);
@@ -1106,6 +1277,10 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     feq->add(knob(ids::eqHighFreq, "High Hz"), K);
     feq->add(knob(ids::eqHighCut, "High Cut"), K);
 
+    blockPanels = { { tf::BlkGritA, grit }, { -2, grit }, { tf::BlkFilter, filt }, { tf::BlkEnv, amp }, { -1, sub },
+                    { tf::BlkPhaser, fph }, { tf::BlkChorus, fch }, { tf::BlkSpace, fsp }, { -3, feq } };
+    flowStrip.onJump = [this](int b) { jumpTo(b); };
+
     // page tabs
     const char* pageNames[] = { "MAIN", "TEXTURE", "FX" };
     for (int i = 0; i < 3; ++i) {
@@ -1120,8 +1295,9 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     // layout in design coordinates (the whole content is scaled as a unit)
     content.setBounds(0, 0, W, H);
     presetBar.setBounds(0, 0, W, 58);
-    laneEditor.setBounds(14, 64, 800, 360);
-    waveView.setBounds(824, 64, W - 838, 360);
+    flowStrip.setBounds(14, 58, W - 28, 32);
+    laneEditor.setBounds(14, 96, 800, 328);
+    waveView.setBounds(824, 96, W - 838, 328);
     sceneStrip.setBounds(14, 432, W - 28, 82);
     auto layoutRow = [&](std::vector<Panel*>& row, int y, int h) {
         int pref = 0; for (auto* pn : row) pref += pn->preferredWidth();
@@ -1167,8 +1343,20 @@ bool TailformEditor::keyPressed(const KeyPress& k)
     return false;
 }
 
+void TailformEditor::jumpTo(int block)
+{
+    auto it = blockPanels.find(block);
+    if (it == blockPanels.end()) return;
+    auto* pn = it->second;
+    auto in = [pn](const std::vector<Panel*>& row) { return std::find(row.begin(), row.end(), pn) != row.end(); };
+    const int page = in(row1) || in(row2) ? 0 : in(texRow1) || in(texRow2) ? 1 : 2;
+    if (page != currentPage) { pageBtn[page].setToggleState(true, sendNotificationSync); showPage(page); }
+    pn->flash();
+}
+
 void TailformEditor::showPage(int page)
 {
+    currentPage = page;
     for (auto* pn : row1) pn->setVisible(page == 0);
     for (auto* pn : row2) pn->setVisible(page == 0);
     for (auto* pn : texRow1) pn->setVisible(page == 1);
@@ -1199,6 +1387,8 @@ void TailformEditor::timerCallback()
     if (v != seenVersion) { seenVersion = v; laneEditor.syncFromProcessor(); presetBar.refresh(); }
     laneEditor.tick();
     presetBar.tick();
+    flowStrip.tick();
+    for (auto& pn : panels) pn->tickFlash();
     waveView.tick();
     sceneStrip.tick();
 }

@@ -681,10 +681,16 @@ void TailformProcessor::setTextureLevelByEar(float belowBodyDb)
     tf::Params bodyOnly = p; bodyOnly.tex.source = tf::TexSource::Off;
     tf::Params texOnly = p; texOnly.toneLevel = 0; texOnly.tex.level = 0.5f;
     const tf::EngineAssets assets { customTable.get(), texSample.get() };
-    const float body = tf::measureVoiceRms(bodyOnly, sr, assets), tex = tf::measureVoiceRms(texOnly, sr, assets);
+    // long renders: grains and ringing resonators are bursty, a short window misjudges them by several dB
+    const float body = tf::measureVoiceRms(bodyOnly, sr, assets, 2.0f), tex = tf::measureVoiceRms(texOnly, sr, assets, 2.0f);
     if (tex < 1e-6f) return;
     const float target = (body > 1e-6f ? body : 0.2f) * juce::Decibels::decibelsToGain(-belowBodyDb);
-    setParam(ids::texLevel, juce::jlimit(0.03f, 1.0f, 0.5f * target / tex));
+    float level = juce::jlimit(0.03f, 1.0f, 0.5f * target / tex);
+    // the texture isn't quite linear in its level (fold, resonators): check once and correct
+    texOnly.tex.level = level;
+    const float got = tf::measureVoiceRms(texOnly, sr, assets, 2.0f);
+    if (got > 1e-6f) level = juce::jlimit(0.03f, 1.0f, level * target / got);
+    setParam(ids::texLevel, level);
 }
 
 void TailformProcessor::randomizeTexture()

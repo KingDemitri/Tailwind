@@ -68,8 +68,11 @@ public:
     int preferredWidth() const { int w = 24; for (auto& i : items) w += i.second; return w; }
     void paint(juce::Graphics&) override;
     void resized() override;
+    void flash() { flashAmt = 1.0f; repaint(); }
+    void tickFlash() { if (flashAmt > 0) { flashAmt = std::max(0.0f, flashAmt - 0.06f); repaint(); } }
 private:
     struct Column { int slot; std::vector<juce::Component*> stack; int width; };
+    float flashAmt = 0;
     juce::String title;
     std::vector<std::pair<juce::Component*, int>> items;
     std::vector<Column> columns;
@@ -205,6 +208,32 @@ private:
     juce::String status;
 };
 
+// The signal-flow strip: click a block to jump to it, drag to reorder, dot = on/off, glow = signal through it
+class FlowStrip : public juce::Component
+{
+public:
+    FlowStrip(TailformProcessor& p);
+    void tick();
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override { hover = -99; repaint(); }
+    std::function<void(int)> onJump; // block id, or -1 sub, -2 split, -3 eq
+    juce::Rectangle<float> itemBounds(int id) const { for (auto& it : layoutItems()) if (it.id == id) return it.r; return {}; }
+private:
+    struct Item { int id; juce::Rectangle<float> r; };
+    std::vector<Item> layoutItems() const;
+    int hitItem(juce::Point<float> pt, bool& onDot) const;
+    int insertPosFor(float x) const;
+    tf::ChainOrder order() const;
+    TailformProcessor& proc;
+    std::array<float, tf::NumBlocks> glow {};
+    int pressed = -99, hover = -99, dropPos = -1; bool dragging = false, pressOnDot = false;
+    float dragX = 0;
+};
+
 // small icon button: curved undo / redo arrow
 class UndoArrowButton : public juce::Button
 {
@@ -252,6 +281,7 @@ private:
     TFLook look;
     juce::Component content;
     PresetBar presetBar;
+    FlowStrip flowStrip;
     LaneEditor laneEditor;
     WaveView waveView;
     SceneStrip sceneStrip;
@@ -266,6 +296,9 @@ private:
     std::unique_ptr<SampleSlot> sampleSlot;
     std::unique_ptr<GeneratePanel> generatePanel;
     void showPage(int page);
+    void jumpTo(int block);
+    std::map<int, Panel*> blockPanels; // block id (or -1 sub, -2 split, -3 eq) -> its panel
+    int currentPage = 0;
     struct ActivitySpy : juce::MouseListener {
         std::function<void()> onDown;
         void mouseDown(const juce::MouseEvent&) override { if (onDown) onDown(); }

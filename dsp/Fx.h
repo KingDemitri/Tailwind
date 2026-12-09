@@ -106,11 +106,11 @@ public:
         duckEnv = 0;
     }
 
-    // wet effects on the body+texture part. filterHz = the motion filter's current frequency (FilterCurve mode)
-    void processTop(const FxParams& fp, float& l, float& r, double beats, float filterHz)
+    // wet effects on the body+texture part, one block each (the chain decides the order).
+    // filterHz = the motion filter's current frequency (FilterCurve mode)
+    void processPhaser(const FxParams& fp, float& l, float& r, double beats, float filterHz)
     {
         const float inv = 1.0f / sr;
-        // ---- phaser
         if (fp.phaserMode != PhaserMode::Off && fp.phaserMix > 0.0f) {
             float centre = fp.phaserCenter, lfo = 0, lfoR = 0;
             if (fp.phaserMode == PhaserMode::Free) {
@@ -133,7 +133,12 @@ public:
             l += 0.5f * (xl - l) * fp.phaserMix; // full mix = classic 50/50 dry + allpassed (the notches)
             r += 0.5f * (xr - r) * fp.phaserMix;
         }
-        // ---- chorus: three modulated voices per side
+    }
+
+    // chorus: three modulated voices per side
+    void processChorus(const FxParams& fp, float& l, float& r)
+    {
+        const float inv = 1.0f / sr;
         if (fp.chorusMix > 0.0f) {
             chorusDl[0].push(l); chorusDl[1].push(r);
             chPhase += fp.chorusRate * inv; chPhase -= std::floor(chPhase);
@@ -147,7 +152,12 @@ public:
             wl *= 0.4f; wr *= 0.4f;
             l += (wl - l) * fp.chorusMix * 0.5f; r += (wr - r) * fp.chorusMix * 0.5f;
         }
-        // ---- space: pre-delay -> diffusion -> 8-line FDN with damping; wet ducked by the dry level
+    }
+
+    // space: pre-delay -> diffusion -> 8-line FDN with damping; wet ducked by the dry level
+    void processSpace(const FxParams& fp, float& l, float& r)
+    {
+        const float inv = 1.0f / sr;
         if (fp.spaceMix > 0.0f) {
             const float in = 0.5f * (l + r);
             const float lvl = std::abs(l) + std::abs(r);
