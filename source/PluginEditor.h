@@ -205,11 +205,22 @@ private:
     juce::String status;
 };
 
+// small icon button: curved undo / redo arrow
+class UndoArrowButton : public juce::Button
+{
+public:
+    explicit UndoArrowButton(bool redoArrow) : juce::Button(redoArrow ? "Redo" : "Undo"), isRedo(redoArrow) {}
+    void paintButton(juce::Graphics&, bool over, bool down) override;
+private:
+    bool isRedo;
+};
+
 class PresetBar : public juce::Component
 {
 public:
     explicit PresetBar(TailformProcessor& p);
     void refresh();
+    void tick(); // enable / disable undo + redo
     void paint(juce::Graphics&) override;
     void resized() override;
 private:
@@ -218,6 +229,7 @@ private:
     void saveAs();
     TailformProcessor& proc;
     juce::TextButton prev { "<" }, next { ">" }, nameBtn, saveBtn { "SAVE" }, initBtn { "INIT" };
+    UndoArrowButton undoBtn { false }, redoBtn { true };
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
@@ -228,6 +240,7 @@ public:
     ~TailformEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
+    bool keyPressed(const juce::KeyPress& k) override; // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y
 
     static constexpr int W = 1240, H = 900;
 
@@ -253,6 +266,10 @@ private:
     std::unique_ptr<SampleSlot> sampleSlot;
     std::unique_ptr<GeneratePanel> generatePanel;
     void showPage(int page);
+    struct ActivitySpy : juce::MouseListener {
+        std::function<void()> onDown;
+        void mouseDown(const juce::MouseEvent&) override { if (onDown) onDown(); }
+    } activitySpy;
     int seenVersion = -1;
     bool sizeReady = false; // don't record the window size until construction is done
 };

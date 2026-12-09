@@ -839,8 +839,39 @@ PresetBar::PresetBar(TailformProcessor& p) : proc(p)
     nameBtn.onClick = [this] { showMenu(); };
     saveBtn.onClick = [this] { saveAs(); };
     initBtn.onClick = [this] { proc.initPreset(); };
-    for (auto* b : { &prev, &next, &nameBtn, &saveBtn, &initBtn }) addAndMakeVisible(*b);
+    undoBtn.onClick = [this] { proc.undo(); tick(); };
+    redoBtn.onClick = [this] { proc.redo(); tick(); };
+    undoBtn.setTooltip("Undo (Ctrl+Z)"); redoBtn.setTooltip("Redo (Ctrl+Shift+Z)");
+    for (auto* b : { (Button*)&prev, (Button*)&next, (Button*)&nameBtn, (Button*)&saveBtn, (Button*)&initBtn, (Button*)&undoBtn, (Button*)&redoBtn })
+        addAndMakeVisible(*b);
     refresh();
+    tick();
+}
+
+void PresetBar::tick()
+{
+    undoBtn.setEnabled(proc.canUndo());
+    redoBtn.setEnabled(proc.canRedo());
+}
+
+void UndoArrowButton::paintButton(Graphics& g, bool over, bool down)
+{
+    auto r = getLocalBounds().toFloat().reduced(2.0f);
+    g.setColour(pal::panel.brighter(down ? 0.25f : over ? 0.12f : 0.05f));
+    g.fillRoundedRectangle(r, 5.0f);
+    const auto col = isEnabled() ? (over ? pal::accent : pal::text) : pal::text.withAlpha(0.25f);
+    const float cx = r.getCentreX(), cy = r.getCentreY() + 2.0f, rad = r.getHeight() * 0.22f;
+    Path arc; // a 3/4 turn ending in an arrow head
+    const float a0 = isRedo ? -MathConstants<float>::pi * 0.15f : MathConstants<float>::pi * 0.15f;
+    const float a1 = isRedo ? MathConstants<float>::pi * 1.25f : -MathConstants<float>::pi * 1.25f;
+    arc.addCentredArc(cx, cy, rad, rad, 0.0f, a1, a0, true);
+    g.setColour(col);
+    g.strokePath(arc, PathStrokeType(2.2f, PathStrokeType::curved, PathStrokeType::rounded));
+    const float ex = cx + rad * std::sin(a1), ey = cy - rad * std::cos(a1);
+    const float dir = isRedo ? 1.0f : -1.0f;
+    Path head;
+    head.addTriangle(ex - 5.0f * dir, ey - 5.0f, ex + 4.0f * dir, ey, ex - 5.0f * dir, ey + 5.0f);
+    g.fillPath(head);
 }
 
 void PresetBar::refresh()
@@ -917,6 +948,9 @@ void PresetBar::resized()
 {
     auto r = getLocalBounds().reduced(0, 10);
     auto mid = r.withLeft(452).withRight(1036); // right of the page tabs, left of SAVE / INIT
+    undoBtn.setBounds(mid.removeFromLeft(38));
+    redoBtn.setBounds(mid.removeFromLeft(38));
+    mid.removeFromLeft(8);
     prev.setBounds(mid.removeFromLeft(36));
     next.setBounds(mid.removeFromRight(36));
     nameBtn.setBounds(mid.reduced(6, 0));
@@ -1113,7 +1147,24 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     setResizeLimits(W * 6 / 10, H * 6 / 10, W * 16 / 10, H * 16 / 10);
     setSize(roundToInt(W * savedScale), roundToInt(H * savedScale));
     sizeReady = true;
+    activitySpy.onDown = [this] {
+        proc.noteUserActivity();
+        if (!hasKeyboardFocus(true) && isShowing()) grabKeyboardFocus(); // so Ctrl+Z reaches us
+    };
+    content.addMouseListener(&activitySpy, true);
+    setWantsKeyboardFocus(true);
     startTimerHz(30);
+}
+
+bool TailformEditor::keyPressed(const KeyPress& k)
+{
+    const auto mods = k.getModifiers();
+    if (!mods.isCommandDown()) return false;
+    const int c = k.getKeyCode();
+    if ((c == 'Z' || c == 'z') && mods.isShiftDown()) { proc.redo(); return true; }
+    if (c == 'Z' || c == 'z') { proc.undo(); return true; }
+    if (c == 'Y' || c == 'y') { proc.redo(); return true; }
+    return false;
 }
 
 void TailformEditor::showPage(int page)
@@ -1129,6 +1180,7 @@ void TailformEditor::showPage(int page)
 TailformEditor::~TailformEditor()
 {
     stopTimer();
+    content.removeMouseListener(&activitySpy);
     content.setLookAndFeel(nullptr);
 }
 
@@ -1146,6 +1198,7 @@ void TailformEditor::timerCallback()
     const int v = proc.stateVersion.load();
     if (v != seenVersion) { seenVersion = v; laneEditor.syncFromProcessor(); presetBar.refresh(); }
     laneEditor.tick();
+    presetBar.tick();
     waveView.tick();
     sceneStrip.tick();
 }

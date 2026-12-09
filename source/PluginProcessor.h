@@ -77,8 +77,18 @@ public:
     juce::String generateTexture();   // from the loaded sample's character; returns a short description
     void randomizeTexture();
     void nudgeTexture();
-    bool undoTexture();
-    bool canUndoTexture() const { return !texUndo.empty(); }
+    bool undoTexture() { return undo(); }       // the texture page's UNDO is the global one now
+    bool canUndoTexture() const { return canUndo(); }
+
+    // ---- undo / redo (message thread). Every edit gesture becomes one step; ~1000 steps are kept.
+    bool undo();
+    bool redo();
+    bool canUndo() const { return historyPos > 0; }
+    bool canRedo() const { return historyPos >= 0 && historyPos + 1 < (int)history.size(); }
+    void noteUserActivity() { userTouched = true; }   // the editor calls this on every mouse press
+    void checkpoint() { captureIfChanged(true); }     // record any pending change as its own step now
+    int historySize() const { return (int)history.size(); }
+    static constexpr int maxHistory = 1000;
 
     // ---- custom wavetable (message thread)
     bool importWavetableFile(const juce::File& f, juce::String& message);
@@ -96,6 +106,22 @@ public:
     tf::Engine& engine() { return eng; }
 
 private:
+    juce::ValueTree stateTree(bool withBlobs);
+    void applyStateTree(juce::ValueTree tree);   // tree without the big blobs (those are set separately)
+    struct Snapshot {
+        juce::MemoryBlock packed;   // gzipped state tree (params, lanes, scenes, names)
+        std::shared_ptr<tf::WaveTable> table; std::shared_ptr<const std::vector<std::vector<float>>> frames; juce::String tableName;
+        std::shared_ptr<tf::TexSample> sample; juce::String sampleName;
+    };
+    Snapshot makeSnapshot();
+    void applySnapshot(const Snapshot& s);
+    void captureIfChanged(bool userEdit);
+    uint64_t fullHash() const;
+    std::vector<Snapshot> history; int historyPos = -1;
+    uint64_t baselineHash = 0, pendingHash = 0; int pendingTicks = 0, tickCount = 0;
+    bool userTouched = false;
+    std::atomic<bool> historyResetPending { true };
+    bool loadingUserPreset = false;
     juce::ValueTree lanesToTree() const;
     void lanesFromTree(const juce::ValueTree& t);
     void renderChunk(float* L, float* R, int n);
@@ -120,17 +146,16 @@ private:
     std::atomic<bool> scenesDirty { true };
     tf::ScenePatch clipboard {}; bool clipboardValid = false;
     uint64_t lastHash = 0, measuredHash = 0;
-    std::vector<std::vector<float>> customFrames;
+    std::shared_ptr<const std::vector<std::vector<float>>> customFrames;
+    void setCustomShared(std::shared_ptr<tf::WaveTable> wt, std::shared_ptr<const std::vector<std::vector<float>>> frames, const juce::String& name);
     std::shared_ptr<tf::WaveTable> customTable;
     std::vector<std::shared_ptr<tf::WaveTable>> retiredTables; // kept alive a while after a swap
     std::atomic<double> lastBpm { 120.0 };
     void setTextureSample(std::shared_ptr<tf::TexSample> s, const juce::String& name);
-    void pushTextureUndo();
     void setTextureLevelByEar(float belowBodyDb);
     void setParam(const juce::String& id, float value);
     std::shared_ptr<tf::TexSample> texSample;
     std::vector<std::shared_ptr<tf::TexSample>> retiredSamples;
-    std::vector<std::vector<float>> texUndo;
     juce::Random random;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TailformProcessor)

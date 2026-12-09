@@ -11,7 +11,7 @@ TailformProcessor::TailformProcessor()
     tf::TableBank::get(); // build shared wavetables now, not on the audio thread
     factoryList = tf::factoryPresets();
     initPreset();
-    startTimer(400);
+    startTimer(100);
 }
 
 TailformProcessor::~TailformProcessor()
@@ -164,7 +164,7 @@ void TailformProcessor::lanesFromTree(const juce::ValueTree& t)
 }
 
 // ---------------- state ----------------
-void TailformProcessor::getStateInformation(juce::MemoryBlock& destData)
+juce::ValueTree TailformProcessor::stateTree(bool withBlobs)
 {
     auto state = apvts.copyState();
     state.removeChild(state.getChildWithName("LANES"), nullptr);
@@ -172,8 +172,11 @@ void TailformProcessor::getStateInformation(juce::MemoryBlock& destData)
     state.removeChild(state.getChildWithName("SCENES"), nullptr);
     state.appendChild(scenesToTree(), nullptr);
     state.setProperty("presetName", presetName, nullptr);
+    state.setProperty("factoryIndex", factoryIndex, nullptr);
     state.setProperty("uiScale", editorScale.load(), nullptr);
     state.removeChild(state.getChildWithName("TEXSAMPLE"), nullptr);
+    state.removeChild(state.getChildWithName("CUSTOMTABLE"), nullptr);
+    if (!withBlobs) return state;
     if (texSample != nullptr) {
         juce::MemoryOutputStream raw;
         {
@@ -188,20 +191,39 @@ void TailformProcessor::getStateInformation(juce::MemoryBlock& destData)
         ts.setProperty("data", raw.getMemoryBlock().toBase64Encoding(), nullptr);
         state.appendChild(ts, nullptr);
     }
-    state.removeChild(state.getChildWithName("CUSTOMTABLE"), nullptr);
-    if (!customFrames.empty()) {
+    if (customFrames != nullptr && !customFrames->empty()) {
         juce::MemoryOutputStream raw;
         {
             juce::GZIPCompressorOutputStream gz(raw, 9);
-            for (auto& f : customFrames) gz.write(f.data(), f.size() * sizeof(float));
+            for (auto& f : *customFrames) gz.write(f.data(), f.size() * sizeof(float));
         }
         juce::ValueTree ct("CUSTOMTABLE");
         ct.setProperty("name", customName, nullptr);
-        ct.setProperty("frames", (int)customFrames.size(), nullptr);
+        ct.setProperty("frames", (int)customFrames->size(), nullptr);
         ct.setProperty("data", raw.getMemoryBlock().toBase64Encoding(), nullptr);
         state.appendChild(ct, nullptr);
     }
-    if (auto xml = state.createXml()) copyXmlToBinary(*xml, destData);
+    return state;
+}
+
+void TailformProcessor::getStateInformation(juce::MemoryBlock& destData)
+{
+    if (auto xml = stateTree(true).createXml()) copyXmlToBinary(*xml, destData);
+}
+
+void TailformProcessor::applyStateTree(juce::ValueTree tree)
+{
+    lanesFromTree(tree.getChildWithName("LANES"));
+    presetName = tree.getProperty("presetName", "Init").toString();
+    factoryIndex = tree.getProperty("factoryIndex", -1);
+    const auto scenesTree = tree.getChildWithName("SCENES").createCopy();
+    tree.removeChild(tree.getChildWithName("TEXSAMPLE"), nullptr);
+    tree.removeChild(tree.getChildWithName("LANES"), nullptr);
+    tree.removeChild(tree.getChildWithName("CUSTOMTABLE"), nullptr);
+    tree.removeChild(tree.getChildWithName("SCENES"), nullptr);
+    apvts.replaceState(tree);
+    scenesFromTree(scenesTree); // after the knobs hold the saved edit scene
+    ++stateVersion;
 }
 
 void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
@@ -209,8 +231,6 @@ void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
     if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
         auto tree = juce::ValueTree::fromXml(*xml);
         if (!tree.hasType(apvts.state.getType())) return;
-        lanesFromTree(tree.getChildWithName("LANES"));
-        presetName = tree.getProperty("presetName", "Init").toString();
         editorScale = juce::jlimit(0.6f, 1.6f, (float)tree.getProperty("uiScale", 1.0f));
         if (auto ct = tree.getChildWithName("CUSTOMTABLE"); ct.isValid()) {
             juce::MemoryBlock packed;
@@ -242,21 +262,83 @@ void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
                 setTextureSample(smp, ts.getProperty("name").toString());
             }
         }
-        tree.removeChild(tree.getChildWithName("TEXSAMPLE"), nullptr);
-        const auto scenesTree = tree.getChildWithName("SCENES").createCopy();
-        tree.removeChild(tree.getChildWithName("LANES"), nullptr);
-        tree.removeChild(tree.getChildWithName("CUSTOMTABLE"), nullptr);
-        tree.removeChild(tree.getChildWithName("SCENES"), nullptr);
-        apvts.replaceState(tree);
-        scenesFromTree(scenesTree); // after the knobs hold the saved edit scene
-        ++stateVersion;
+        applyStateTree(tree);
+        if (!loadingUserPreset) historyResetPending = true; // a project load starts a fresh history
     }
+}
+
+// ---------------- undo / redo ----------------
+uint64_t TailformProcessor::fullHash() const
+{
+    uint64_t h = sceneHash();
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    mix((uint64_t)(uintptr_t)customTable.get()); mix((uint64_t)(uintptr_t)texSample.get());
+    mix((uint64_t)presetName.hashCode64());
+    return h;
+}
+
+TailformProcessor::Snapshot TailformProcessor::makeSnapshot()
+{
+    Snapshot s;
+    {
+        juce::MemoryOutputStream raw(s.packed, false);
+        juce::GZIPCompressorOutputStream gz(raw, 6);
+        stateTree(false).writeToStream(gz);
+    }
+    s.table = customTable; s.frames = customFrames; s.tableName = customName;
+    s.sample = texSample; s.sampleName = textureSampleName;
+    return s;
+}
+
+void TailformProcessor::applySnapshot(const Snapshot& s)
+{
+    juce::MemoryInputStream in(s.packed, false);
+    juce::GZIPDecompressorInputStream gz(in);
+    auto tree = juce::ValueTree::readFromStream(gz);
+    if (!tree.isValid()) return;
+    if (s.table != customTable) setCustomShared(s.table, s.frames, s.tableName);
+    if (s.sample != texSample) setTextureSample(s.sample, s.sampleName);
+    applyStateTree(tree);
+    baselineHash = pendingHash = fullHash(); pendingTicks = 0; userTouched = false;
+}
+
+void TailformProcessor::captureIfChanged(bool userEdit)
+{
+    const auto h = fullHash();
+    if (historyPos >= 0 && h == baselineHash) return;
+    if (historyPos < 0 || !userEdit) { // first state, or a change nobody made in the plugin (host automation): just track it
+        if (historyPos < 0) { history.clear(); history.push_back(makeSnapshot()); historyPos = 0; }
+        else history[(size_t)historyPos] = makeSnapshot();
+    } else {
+        history.erase(history.begin() + historyPos + 1, history.end());
+        history.push_back(makeSnapshot());
+        if ((int)history.size() > maxHistory) history.erase(history.begin());
+        historyPos = (int)history.size() - 1;
+    }
+    baselineHash = pendingHash = fullHash(); pendingTicks = 0; // after the snapshot: saving folds the knobs into the edit scene
+}
+
+bool TailformProcessor::undo()
+{
+    captureIfChanged(true); // an edit still settling becomes its own step first
+    if (!canUndo()) return false;
+    applySnapshot(history[(size_t)--historyPos]);
+    return true;
+}
+
+bool TailformProcessor::redo()
+{
+    captureIfChanged(true);
+    if (!canRedo()) return false;
+    applySnapshot(history[(size_t)++historyPos]);
+    return true;
 }
 
 // ---------------- presets ----------------
 void TailformProcessor::loadFactoryPreset(int index)
 {
     if (index < 0 || index >= (int)factoryList.size()) return;
+    captureIfChanged(true);
     const auto& fp = factoryList[(size_t)index];
     writeParamsToState(apvts, fp.p);
     LaneSet ls;
@@ -278,10 +360,12 @@ void TailformProcessor::loadFactoryPreset(int index)
     presetName = fp.name;
     factoryIndex = index;
     ++stateVersion;
+    if (historyPos >= 0) captureIfChanged(true);
 }
 
 void TailformProcessor::initPreset()
 {
+    if (historyPos >= 0) captureIfChanged(true);
     tf::Params p; // engine defaults
     p.drift = tf::Lane{ { 0, 0 } }; p.morph = tf::Lane{ { 0, 0.3f } };
     p.drive = tf::Lane{ { 0, 0.2f } }; p.filterHz = tf::Lane{ { 0, 400 } };
@@ -294,6 +378,7 @@ void TailformProcessor::initPreset()
     presetName = "Init";
     factoryIndex = -1;
     ++stateVersion;
+    if (historyPos >= 0) captureIfChanged(true);
 }
 
 juce::File TailformProcessor::userPresetFolder()
@@ -317,11 +402,15 @@ bool TailformProcessor::saveUserPreset(const juce::File& file)
 bool TailformProcessor::loadUserPreset(const juce::File& file)
 {
     if (auto xml = juce::XmlDocument::parse(file)) {
+        captureIfChanged(true);
         juce::MemoryBlock mb; copyXmlToBinary(*xml, mb);
+        loadingUserPreset = true;
         setStateInformation(mb.getData(), (int)mb.getSize());
+        loadingUserPreset = false;
         presetName = file.getFileNameWithoutExtension();
         factoryIndex = -1;
         ++stateVersion;
+        captureIfChanged(true);
         return true;
     }
     return false;
@@ -439,6 +528,16 @@ uint64_t TailformProcessor::sceneHash() const
 
 void TailformProcessor::timerCallback()
 {
+    // ---- undo history: a change becomes a step once it has settled and no mouse button is held
+    if (historyResetPending.exchange(false)) { history.clear(); historyPos = -1; captureIfChanged(false); }
+    else {
+        const auto h = fullHash();
+        if (h != baselineHash && !juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) {
+            if (h != pendingHash) { pendingHash = h; pendingTicks = 0; }
+            else if (++pendingTicks >= 2) { captureIfChanged(userTouched); userTouched = false; }
+        }
+    }
+    if (++tickCount % 4 != 0) return;
     // level matching: re-measure once edits have settled for one tick
     if (getSceneCount() <= 1 || apvts.getRawParameterValue(ids::levelMatch)->load() < 0.5f) return;
     const auto h = sceneHash();
@@ -500,6 +599,7 @@ bool TailformProcessor::importWavetableFile(const juce::File& f, juce::String& m
     }
     auto res = tf::importWavetable(std::move(mono), r->sampleRate, readClmFrameSize(f));
     if (!res.ok()) { message = f.getFileName() + ": " + juce::String(res.error); return false; }
+    captureIfChanged(true);
     setCustomFrames(std::move(res.frames), f.getFileNameWithoutExtension());
     if (auto* prm = apvts.getParameter(ids::table))
         prm->setValueNotifyingHost(prm->convertTo0to1((float)tf::Engine::customTableIndex()));
@@ -512,6 +612,11 @@ void TailformProcessor::setCustomFrames(std::vector<std::vector<float>> frames, 
 {
     auto wt = std::make_shared<tf::WaveTable>();
     tf::buildTableFromFrames(*wt, frames);
+    setCustomShared(wt, std::make_shared<const std::vector<std::vector<float>>>(std::move(frames)), name);
+}
+
+void TailformProcessor::setCustomShared(std::shared_ptr<tf::WaveTable> wt, std::shared_ptr<const std::vector<std::vector<float>>> frames, const juce::String& name)
+{
     customFrames = std::move(frames);
     customName = name;
     if (customTable) retiredTables.push_back(customTable);
@@ -557,30 +662,12 @@ bool TailformProcessor::loadTextureSample(const juce::File& f, juce::String& mes
     smp->rate = (float)r->sampleRate;
     const double hz = tf::detectPitchHz(smp->data, r->sampleRate);
     smp->rootNote = hz > 0 ? (float)(69.0 + 12.0 * std::log2(hz / 440.0)) : 60.0f;
-    pushTextureUndo();
+    captureIfChanged(true);
     setTextureSample(smp, f.getFileNameWithoutExtension());
     setParam(ids::texSource, (float)(int)tf::TexSource::Sample);
     message = f.getFileName() + (hz > 0 ? "  -  pitched, " + juce::MidiMessage::getMidiNoteName(juce::roundToInt(smp->rootNote), true, true, 3)
                                         : juce::String("  -  unpitched"));
     ++stateVersion;
-    return true;
-}
-
-void TailformProcessor::pushTextureUndo()
-{
-    std::vector<float> snap;
-    for (auto& id : textureParamIds()) snap.push_back(apvts.getParameter(id)->getValue());
-    texUndo.push_back(std::move(snap));
-    if (texUndo.size() > 30) texUndo.erase(texUndo.begin());
-}
-
-bool TailformProcessor::undoTexture()
-{
-    if (texUndo.empty()) return false;
-    const auto snap = texUndo.back(); texUndo.pop_back();
-    const auto& idsList = textureParamIds();
-    for (int i = 0; i < idsList.size() && i < (int)snap.size(); ++i)
-        apvts.getParameter(idsList[i])->setValueNotifyingHost(snap[(size_t)i]);
     return true;
 }
 
@@ -602,7 +689,7 @@ void TailformProcessor::setTextureLevelByEar(float belowBodyDb)
 
 void TailformProcessor::randomizeTexture()
 {
-    pushTextureUndo();
+    captureIfChanged(true);
     auto& R = random;
     auto pick = [&R](std::initializer_list<float> v) { return *(v.begin() + R.nextInt((int)v.size())); };
     const bool sample = texSample != nullptr && R.nextFloat() < 0.5f;
@@ -635,7 +722,7 @@ void TailformProcessor::randomizeTexture()
 
 void TailformProcessor::nudgeTexture()
 {
-    pushTextureUndo();
+    captureIfChanged(true);
     for (auto& id : textureParamIds()) {
         auto* prm = apvts.getParameter(id);
         if (dynamic_cast<juce::AudioParameterChoice*>(prm) != nullptr || id == ids::texRoot || id == ids::texSemi) continue;
@@ -647,7 +734,7 @@ void TailformProcessor::nudgeTexture()
 juce::String TailformProcessor::generateTexture()
 {
     if (texSample == nullptr) { randomizeTexture(); return "No sample loaded: randomised instead"; }
-    pushTextureUndo();
+    captureIfChanged(true);
     float flat = 0, centroid = 1000;
     tf::spectralCharacter(texSample->data, texSample->rate, flat, centroid);
     const double hz = tf::detectPitchHz(texSample->data, texSample->rate);

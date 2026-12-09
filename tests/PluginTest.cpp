@@ -131,6 +131,40 @@ int main(int argc, char** argv)
 
     std::printf("state + preset tests done\n");
 
+    // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
+    {
+        TailformProcessor u;
+        u.checkpoint();
+        auto val = [&](const String& id) { return u.apvts.getParameter(id)->getValue(); };
+        const float d0 = val(ids::detune);
+        u.apvts.getParameter(ids::detune)->setValueNotifyingHost(0.9f); u.checkpoint();
+        auto ls = u.getLanes(); ls[tf::LaneFilter].pts.push_back({ 0.5f, 3000.0f, 0.0f }); u.setLanes(ls); u.checkpoint();
+        u.loadFactoryPreset(5);
+        const String presetAfter = u.presetName;
+        CHECK(u.undo() && u.presetName == "Init", "undo did not undo the preset load");
+        CHECK(u.getLanes()[tf::LaneFilter].pts.size() == ls[tf::LaneFilter].pts.size(), "undo lost the curve edit");
+        CHECK(u.undo() && u.getLanes()[tf::LaneFilter].pts.size() + 1 == ls[tf::LaneFilter].pts.size(), "undo did not undo the curve edit");
+        CHECK(u.undo() && std::abs(val(ids::detune) - d0) < 1e-4f, "undo did not restore the knob");
+        CHECK(!u.undo(), "undo went past the start");
+        CHECK(u.redo() && std::abs(val(ids::detune) - 0.9f) < 1e-4f, "redo did not reapply the knob");
+        CHECK(u.redo() && u.redo() && u.presetName == presetAfter, "redo did not reach the preset");
+        CHECK(!u.redo(), "redo went past the end");
+        u.undo(); u.apvts.getParameter(ids::width)->setValueNotifyingHost(0.1f); u.checkpoint();
+        CHECK(!u.canRedo(), "a new edit must clear the redo steps");
+        // custom wavetable comes back too
+        std::vector<std::vector<float>> frames(4, std::vector<float>((size_t)tf::WaveTable::N));
+        for (size_t f = 0; f < 4; ++f) for (size_t i = 0; i < frames[f].size(); ++i) frames[f][i] = std::sin(6.2831853f * (float)i / (float)frames[f].size() * (float)(f + 1));
+        u.checkpoint(); const auto* before = u.customTableForUI();
+        u.setCustomFrames(frames, "steps"); u.checkpoint();
+        CHECK(u.undo() && u.customTableForUI() == before, "undo did not remove the imported table");
+        CHECK(u.redo() && u.customTableForUI() != nullptr && u.customName == "steps", "redo did not bring the table back");
+        for (int i = 0; i < TailformProcessor::maxHistory + 50; ++i) { u.apvts.getParameter(ids::detune)->setValueNotifyingHost((float)(i % 97) / 97.0f); u.checkpoint(); }
+        CHECK(u.historySize() == TailformProcessor::maxHistory, "history is not capped");
+        int steps = 0; while (u.undo()) ++steps;
+        CHECK(steps == TailformProcessor::maxHistory - 1, "could not walk the whole history");
+        std::printf("undo / redo: %d steps kept\n", u.historySize());
+    }
+
     // 6) wavetable import: every kind of file
     {
         auto writeWavF32 = [](const File& f, const std::vector<float>& x, int sr, int clm) {
