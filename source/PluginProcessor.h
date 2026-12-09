@@ -90,6 +90,14 @@ public:
     int historySize() const { return (int)history.size(); }
     static constexpr int maxHistory = 1000;
 
+    // ---- custom cabinet impulse response (message thread)
+    bool loadCabIR(const juce::File& f, juce::String& message);
+    juce::String cabIRName; // empty = none loaded
+
+    // ---- transient layer one-shot (message thread)
+    bool loadTransientSample(const juce::File& f, juce::String& message);
+    juce::String transientName; // empty = built-in hits only
+
     // ---- custom wavetable (message thread)
     bool importWavetableFile(const juce::File& f, juce::String& message);
     void setCustomFrames(std::vector<std::vector<float>> frames, const juce::String& name);
@@ -106,12 +114,18 @@ public:
     tf::Engine& engine() { return eng; }
 
 private:
+    struct CabIRData { std::vector<float> data; double rate = 48000.0; };
+    void setCabIR(std::shared_ptr<const CabIRData> d, const juce::String& name);
+    std::shared_ptr<const CabIRData> cabIRData;
+    std::shared_ptr<tf::ConvIR> cabConv;
+    std::vector<std::shared_ptr<tf::ConvIR>> retiredConvs;
     juce::ValueTree stateTree(bool withBlobs);
     void applyStateTree(juce::ValueTree tree);   // tree without the big blobs (those are set separately)
     struct Snapshot {
         juce::MemoryBlock packed;   // gzipped state tree (params, lanes, scenes, names)
         std::shared_ptr<tf::WaveTable> table; std::shared_ptr<const std::vector<std::vector<float>>> frames; juce::String tableName;
         std::shared_ptr<tf::TexSample> sample; juce::String sampleName;
+        std::shared_ptr<const CabIRData> cab; juce::String cabName;
     };
     Snapshot makeSnapshot();
     void applySnapshot(const Snapshot& s);

@@ -22,6 +22,7 @@ TailformProcessor::~TailformProcessor()
 void TailformProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     eng.prepare((float)sampleRate);
+    if (cabIRData) setCabIR(cabIRData, cabIRName); // resample the custom cabinet to the new rate
     scratch.assign((size_t)std::max(samplesPerBlock, 4096), 0.0f);
     lanesDirty = true;
 }
@@ -176,6 +177,7 @@ juce::ValueTree TailformProcessor::stateTree(bool withBlobs)
     state.setProperty("uiScale", editorScale.load(), nullptr);
     state.removeChild(state.getChildWithName("TEXSAMPLE"), nullptr);
     state.removeChild(state.getChildWithName("CUSTOMTABLE"), nullptr);
+    state.removeChild(state.getChildWithName("CABIR"), nullptr);
     if (!withBlobs) return state;
     if (texSample != nullptr) {
         juce::MemoryOutputStream raw;
@@ -190,6 +192,15 @@ juce::ValueTree TailformProcessor::stateTree(bool withBlobs)
         ts.setProperty("length", (int)texSample->data.size(), nullptr);
         ts.setProperty("data", raw.getMemoryBlock().toBase64Encoding(), nullptr);
         state.appendChild(ts, nullptr);
+    }
+    if (cabIRData != nullptr) {
+        juce::MemoryOutputStream raw;
+        raw.write(cabIRData->data.data(), cabIRData->data.size() * sizeof(float));
+        juce::ValueTree c("CABIR");
+        c.setProperty("name", cabIRName, nullptr);
+        c.setProperty("rate", cabIRData->rate, nullptr);
+        c.setProperty("data", raw.getMemoryBlock().toBase64Encoding(), nullptr);
+        state.appendChild(c, nullptr);
     }
     if (customFrames != nullptr && !customFrames->empty()) {
         juce::MemoryOutputStream raw;
@@ -220,6 +231,7 @@ void TailformProcessor::applyStateTree(juce::ValueTree tree)
     tree.removeChild(tree.getChildWithName("TEXSAMPLE"), nullptr);
     tree.removeChild(tree.getChildWithName("LANES"), nullptr);
     tree.removeChild(tree.getChildWithName("CUSTOMTABLE"), nullptr);
+    tree.removeChild(tree.getChildWithName("CABIR"), nullptr);
     tree.removeChild(tree.getChildWithName("SCENES"), nullptr);
     apvts.replaceState(tree);
     scenesFromTree(scenesTree); // after the knobs hold the saved edit scene
@@ -262,6 +274,16 @@ void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
                 setTextureSample(smp, ts.getProperty("name").toString());
             }
         }
+        if (auto cb = tree.getChildWithName("CABIR"); cb.isValid()) {
+            juce::MemoryBlock raw;
+            if (raw.fromBase64Encoding(cb.getProperty("data").toString()) && raw.getSize() >= sizeof(float)) {
+                auto d = std::make_shared<CabIRData>();
+                d->data.resize(raw.getSize() / sizeof(float));
+                std::memcpy(d->data.data(), raw.getData(), d->data.size() * sizeof(float));
+                d->rate = (double)cb.getProperty("rate", 48000.0);
+                setCabIR(d, cb.getProperty("name").toString());
+            }
+        }
         applyStateTree(tree);
         if (!loadingUserPreset) historyResetPending = true; // a project load starts a fresh history
     }
@@ -272,7 +294,7 @@ uint64_t TailformProcessor::fullHash() const
 {
     uint64_t h = sceneHash();
     auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-    mix((uint64_t)(uintptr_t)customTable.get()); mix((uint64_t)(uintptr_t)texSample.get());
+    mix((uint64_t)(uintptr_t)customTable.get()); mix((uint64_t)(uintptr_t)texSample.get()); mix((uint64_t)(uintptr_t)cabIRData.get());
     mix((uint64_t)presetName.hashCode64());
     return h;
 }
@@ -287,6 +309,7 @@ TailformProcessor::Snapshot TailformProcessor::makeSnapshot()
     }
     s.table = customTable; s.frames = customFrames; s.tableName = customName;
     s.sample = texSample; s.sampleName = textureSampleName;
+    s.cab = cabIRData; s.cabName = cabIRName;
     return s;
 }
 
@@ -298,6 +321,7 @@ void TailformProcessor::applySnapshot(const Snapshot& s)
     if (!tree.isValid()) return;
     if (s.table != customTable) setCustomShared(s.table, s.frames, s.tableName);
     if (s.sample != texSample) setTextureSample(s.sample, s.sampleName);
+    if (s.cab != cabIRData) setCabIR(s.cab, s.cabName);
     applyStateTree(tree);
     baselineHash = pendingHash = fullHash(); pendingTicks = 0; userTouched = false;
 }
@@ -350,7 +374,7 @@ void TailformProcessor::loadFactoryPreset(int index)
     tmp.scenes[0] = tf::patchFromParams(fp.p);
     for (int i = n; i < tf::MaxScenes; ++i) tmp.scenes[(size_t)i] = tmp.scenes[(size_t)n - 1];
     tmp.editScene = 0;
-    if (n > 1) tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f, { customTable.get(), texSample.get() });
+    if (n > 1) tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f, { customTable.get(), texSample.get(), cabConv.get() });
     else tmp.sceneGain.fill(1.0f);
     {
         const juce::SpinLock::ScopedLockType sl(laneLock);
@@ -552,7 +576,7 @@ void TailformProcessor::timerCallback()
         tmp.scenes = sceneStore;
     }
     tmp.editScene = editScene.load();
-    tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f, { customTable.get(), texSample.get() });
+    tf::computeSceneGains(tmp, getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f, { customTable.get(), texSample.get(), cabConv.get() });
     {
         const juce::SpinLock::ScopedLockType sl(laneLock);
         sceneGains = tmp.sceneGain;
@@ -626,6 +650,66 @@ void TailformProcessor::setCustomShared(std::shared_ptr<tf::WaveTable> wt, std::
     eng.texture.customTable.store(wt.get(), std::memory_order_release);
 }
 
+// ---------------- custom cabinet IR ----------------
+void TailformProcessor::setCabIR(std::shared_ptr<const CabIRData> d, const juce::String& name)
+{
+    cabIRData = std::move(d);
+    cabIRName = cabIRData ? name : juce::String();
+    std::shared_ptr<tf::ConvIR> conv;
+    if (cabIRData) {
+        // resample to the running rate (linear is fine for a speaker's response), normalise like the built-in cabinets
+        const double sr = getSampleRate() > 0 ? getSampleRate() : 48000.0, ratio = cabIRData->rate / sr;
+        const int n = std::min(tf::ConvMaxTaps, (int)((double)cabIRData->data.size() / ratio));
+        std::vector<float> ir((size_t)std::max(n, 1));
+        for (int i = 0; i < n; ++i) {
+            const double x = (double)i * ratio; const int i0 = (int)x; const float fr = (float)(x - i0);
+            const float a = cabIRData->data[(size_t)std::min(i0, (int)cabIRData->data.size() - 1)];
+            const float b = cabIRData->data[(size_t)std::min(i0 + 1, (int)cabIRData->data.size() - 1)];
+            ir[(size_t)i] = a + (b - a) * fr;
+        }
+        const int fade = std::min(n / 4, 256); // fade out the cut
+        for (int i = 0; i < fade; ++i) ir[(size_t)(n - 1 - i)] *= (float)i / (float)fade;
+        tf::normaliseCabIR(ir, (float)sr);
+        conv = tf::ConvIR::make(ir);
+    }
+    if (cabConv) retiredConvs.push_back(cabConv);
+    while (retiredConvs.size() > 4) retiredConvs.erase(retiredConvs.begin()); // long unused by the audio thread
+    cabConv = conv;
+    eng.ampUnit->customIR.store(cabConv.get(), std::memory_order_release);
+}
+
+bool TailformProcessor::loadCabIR(const juce::File& f, juce::String& message)
+{
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(f));
+    if (r == nullptr) { message = "Couldn't read " + f.getFileName(); return false; }
+    const int len = (int)std::min<juce::int64>(r->lengthInSamples, (juce::int64)(r->sampleRate * 0.25)); // a cabinet: 250 ms is plenty
+    if (len < 16) { message = f.getFileName() + " is too short"; return false; }
+    juce::AudioBuffer<float> buf((int)r->numChannels, len);
+    r->read(&buf, 0, len, 0, true, true);
+    auto d = std::make_shared<CabIRData>();
+    d->data.assign((size_t)len, 0.0f);
+    for (int c = 0; c < buf.getNumChannels(); ++c)
+        for (int i = 0; i < len; ++i) d->data[(size_t)i] += buf.getSample(c, i) / (float)buf.getNumChannels();
+    float pk = 0; for (float v : d->data) pk = std::max(pk, std::abs(v));
+    if (pk < 1e-6f) { message = f.getFileName() + " is silent"; return false; }
+    d->rate = r->sampleRate;
+    captureIfChanged(true);
+    setCabIR(d, f.getFileNameWithoutExtension());
+    setParam("cabType", (float)(int)tf::CabType::Custom);
+    if (auto* on = apvts.getParameter("onAmp")) on->setValueNotifyingHost(1.0f);
+    message = f.getFileName();
+    ++stateVersion;
+    return true;
+}
+
+// ---------------- transient layer ----------------
+bool TailformProcessor::loadTransientSample(const juce::File& f, juce::String& message)
+{
+    message = "not available yet: " + f.getFileName();
+    return false;
+}
+
 // ---------------- texture layer ----------------
 void TailformProcessor::setParam(const juce::String& id, float value)
 {
@@ -680,7 +764,7 @@ void TailformProcessor::setTextureLevelByEar(float belowBodyDb)
     const float sr = getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f;
     tf::Params bodyOnly = p; bodyOnly.tex.source = tf::TexSource::Off;
     tf::Params texOnly = p; texOnly.toneLevel = 0; texOnly.tex.level = 0.5f;
-    const tf::EngineAssets assets { customTable.get(), texSample.get() };
+    const tf::EngineAssets assets { customTable.get(), texSample.get(), cabConv.get() };
     // long renders: grains and ringing resonators are bursty, a short window misjudges them by several dB
     const float body = tf::measureVoiceRms(bodyOnly, sr, assets, 2.0f), tex = tf::measureVoiceRms(texOnly, sr, assets, 2.0f);
     if (tex < 1e-6f) return;

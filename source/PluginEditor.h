@@ -178,7 +178,8 @@ private:
 class SampleSlot : public juce::Component, public juce::FileDragAndDropTarget
 {
 public:
-    explicit SampleSlot(TailformProcessor& p);
+    enum Kind { TextureSample, CabinetIR, TransientSample };
+    SampleSlot(TailformProcessor& p, Kind k = TextureSample);
     void paint(juce::Graphics&) override;
     void resized() override;
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
@@ -190,7 +191,9 @@ public:
     juce::String status; bool statusError = false;
 private:
     TailformProcessor& proc;
+    Kind kind;
     juce::TextButton loadBtn { "LOAD SAMPLE" };
+    juce::String currentName() const;
     std::unique_ptr<juce::FileChooser> chooser;
     bool dragOver = false;
 };
@@ -294,7 +297,7 @@ public:
 private:
     std::array<std::array<std::vector<Panel*>, 2>, NumPages> pageRows; // two rows of panels per page
     juce::TextButton pageBtn[NumPages];
-    std::unique_ptr<SampleSlot> sampleSlot;
+    std::unique_ptr<SampleSlot> sampleSlot, cabSlot;
     std::unique_ptr<GeneratePanel> generatePanel;
     void showPage(int page);
     void jumpTo(int block);

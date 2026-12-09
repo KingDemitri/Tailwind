@@ -202,6 +202,56 @@ int main(int argc, char** argv)
         CHECK(aH > aN + 10, "HQ does not reduce aliasing");
     }
 
+    // 19) delay timing, amp loudness, custom cabinet IR (state + undo)
+    {
+        tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+        e.p.subLevel = 0; e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.attack = 0.0005f; e.p.decay = 0.03f; e.p.sustain = 0; e.p.release = 0.01f;
+        e.p.fx.delayMix = 1; e.p.fx.delayFeedback = 0.5f; e.p.fx.delaySync = true; e.p.fx.delayDiv = 3; e.p.fx.delayDuck = 0; e.p.fx.delayPingPong = true;
+        e.p.fx.delayHighCut = 20000; e.p.fx.delayLowCut = 20;
+        e.noteOn(48, 1); std::vector<float> L(48000), R(48000);
+        e.process(L.data(), R.data(), 2400); e.noteOff(48); e.process(L.data() + 2400, R.data() + 2400, 48000 - 2400);
+        auto peakAt = [](const std::vector<float>& x, int a, int b) { int best = a; for (int i = a; i < b; ++i) if (std::abs(x[(size_t)i]) > std::abs(x[(size_t)best])) best = i; return std::make_pair(best, std::abs(x[(size_t)best])); };
+        const auto e1L = peakAt(L, 9000, 18000), e1R = peakAt(R, 9000, 18000), e2R = peakAt(R, 21000, 30000);
+        std::printf("delay 1/8 at 120 bpm: first echo L %.3f s (%.2f) R %.2f; second echo R %.3f s (%.2f)\n",
+                    e1L.first / 48000.0, e1L.second, e1R.second, e2R.first / 48000.0, e2R.second);
+        CHECK(e1L.second > 0.05f && e1R.second < e1L.second * 0.3f, "first ping-pong echo is not on the left");
+        CHECK(e2R.second > 0.03f, "second ping-pong echo is not on the right");
+
+        auto ampDb = [](int type, int cab, float gain) {
+            tf::Engine a; a.prepare(48000); a.setTransport(120, false, 0);
+            a.p.subLevel = 0; a.p.click = 0; a.p.glue = 0; a.p.monoBelow = 0; a.p.sustain = 1; a.p.punchSemis = 0;
+            if (type >= 0) { a.p.blockOn[tf::BlkAmp] = true; a.p.amp.type = (tf::AmpType)type; a.p.amp.cab = (tf::CabType)cab; a.p.amp.gain = gain; }
+            a.noteOn(36, 1); std::vector<float> l(48000), r(48000); a.process(l.data(), r.data(), 48000);
+            double acc = 0; for (size_t i = 9600; i < l.size(); ++i) acc += l[i] * l[i] + r[i] * r[i];
+            return 10 * std::log10(acc / (2.0 * (double)(l.size() - 9600)));
+        };
+        const double ref = ampDb(-1, 0, 0);
+        double worst = 0;
+        for (int t = 0; t < tf::NumAmpTypes; ++t) for (int c : { 0, 2, 3 }) worst = std::max(worst, std::abs(ampDb(t, c, 0.6f) - ref));
+        std::printf("amp types x cabinets: loudness within %.1f dB of the dry sound\n", worst);
+        CHECK(worst < 4.0, "amp / cabinet not level-matched"); // amps genuinely reshape the spectrum; within a few dB is the goal
+
+        // custom IR file: load, survives state, undo removes it
+        TailformProcessor cp2; cp2.prepareToPlay(48000, 256);
+        auto irf = outDir.getChildFile("test_cab.wav");
+        {
+            AudioBuffer<float> b(1, 2400); b.clear();
+            for (int i = 0; i < 2400; ++i) b.setSample(0, i, (float)(std::exp(-i / 300.0) * std::sin(i * 0.3)));
+            irf.deleteFile(); WavAudioFormat wav; std::unique_ptr<OutputStream> os = std::make_unique<FileOutputStream>(irf);
+            auto w = wav.createWriterFor(os, AudioFormatWriterOptions{}.withSampleRate(44100).withNumChannels(1).withBitsPerSample(24));
+            if (w) w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+        }
+        cp2.checkpoint();
+        String msg; CHECK(cp2.loadCabIR(irf, msg), "cabinet IR failed to load");
+        CHECK((int)cp2.apvts.getRawParameterValue("cabType")->load() == (int)tf::CabType::Custom, "loading an IR did not select it");
+        { double c; auto out = run(cp2, { {0.0, 36, 1.0f}, {0.5, 36, 0} }, 1.0, 256, c); CHECK(out.getMagnitude(0, out.getNumSamples()) > 0.05f, "custom cabinet silent"); }
+        MemoryBlock st; cp2.getStateInformation(st);
+        TailformProcessor cq; cq.setStateInformation(st.getData(), (int)st.getSize());
+        CHECK(cq.cabIRName == cp2.cabIRName && cq.cabIRName.isNotEmpty(), "cabinet IR lost in state");
+        CHECK(cp2.undo() && cp2.cabIRName.isEmpty(), "undo did not remove the cabinet IR");
+        irf.deleteFile();
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;
@@ -733,7 +783,7 @@ int main(int argc, char** argv)
                 if (t == "GRIT" && b->getRadioGroupId() == 77) gritTab = b;
                 if (b->getRadioGroupId() == 77 || b->getRadioGroupId() == 88) tabs.push_back(rectOf(b));
                 if (b->getRadioGroupId() == 88 && b->isVisible()) pageTabs.push_back(b);
-                if (t == "IMPORT" || t == "SAVE" || t == "LOAD SAMPLE") skip.push_back(rectOf(b).expanded(2)); // open OS file dialogs
+                if (t == "IMPORT" || t == "SAVE" || t.startsWith("LOAD")) skip.push_back(rectOf(b).expanded(2)); // open OS file dialogs
             }
             if (auto* fs = dynamic_cast<FlowStrip*>(c)) strip = fs;
             if (auto* k = dynamic_cast<Knob*>(c)) if (k->name.getText() == "PUNCH" && punch == nullptr) punch = &k->slider;

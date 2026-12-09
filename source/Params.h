@@ -55,6 +55,30 @@ inline const std::vector<ExtraParam>& extraParams()
         fl("grit2Drive", "Grit 2 Drive", 0, 1.5f, 0.5f, 0, "", [](const P& p) { return p.grit2Drive; }, [](P& p, float x) { p.grit2Drive = x; });
         fl("grit2Tone", "Grit 2 Tone", 0, 1, 0.5f, 0, "", [](const P& p) { return p.grit2Tone; }, [](P& p, float x) { p.grit2Tone = x; });
         fl("grit2Mix", "Grit 2 Mix", 0, 1, 1, 0, "", [](const P& p) { return p.grit2Mix; }, [](P& p, float x) { p.grit2Mix = x; });
+        // ---- delay
+        fl("delayMix", "Delay Mix", 0, 1, 0, 0, "", [](const P& p) { return p.fx.delayMix; }, [](P& p, float x) { p.fx.delayMix = x; });
+        fl("delayFeedback", "Delay Feedback", 0, 0.95f, 0.35f, 0, "", [](const P& p) { return p.fx.delayFeedback; }, [](P& p, float x) { p.fx.delayFeedback = x; });
+        ch("delaySync", "Delay Sync", { "Free", "Synced" }, 1, [](const P& p) { return p.fx.delaySync ? 1.0f : 0.0f; }, [](P& p, float x) { p.fx.delaySync = x > 0.5f; });
+        ch("delayDiv", "Delay Time (synced)", { "1/16", "1/16D", "1/16T", "1/8", "1/8D", "1/8T", "1/4", "1/4D", "1/4T", "1/2" }, 3,
+           [](const P& p) { return (float)p.fx.delayDiv; }, [](P& p, float x) { p.fx.delayDiv = (int)std::lround(x); });
+        fl("delayTime", "Delay Time (free)", 5, 2000, 300, 300, "ms", [](const P& p) { return p.fx.delayMs; }, [](P& p, float x) { p.fx.delayMs = x; });
+        bo("delayPingPong", "Delay Ping-Pong", true, [](const P& p) { return p.fx.delayPingPong ? 1.0f : 0.0f; }, [](P& p, float x) { p.fx.delayPingPong = x > 0.5f; });
+        fl("delayLowCut", "Delay Low Cut", 20, 2000, 150, 200, "Hz", [](const P& p) { return p.fx.delayLowCut; }, [](P& p, float x) { p.fx.delayLowCut = x; });
+        fl("delayHighCut", "Delay High Cut", 500, 20000, 5000, 4000, "Hz", [](const P& p) { return p.fx.delayHighCut; }, [](P& p, float x) { p.fx.delayHighCut = x; });
+        fl("delayDuck", "Delay Duck", 0, 1, 0.5f, 0, "", [](const P& p) { return p.fx.delayDuck; }, [](P& p, float x) { p.fx.delayDuck = x; });
+        // ---- amp, cabinet, gate
+        ch("ampType", "Amp Type", { "Clean Bass", "Rock Bass", "Bass Drive (DI)", "Crunch", "High Gain" }, 1,
+           [](const P& p) { return (float)(int)p.amp.type; }, [](P& p, float x) { p.amp.type = (tf::AmpType)(int)std::lround(x); });
+        fl("ampGain", "Amp Gain", 0, 1, 0.5f, 0, "", [](const P& p) { return p.amp.gain; }, [](P& p, float x) { p.amp.gain = x; });
+        fl("ampBass", "Amp Bass", -12, 12, 0, 0, "dB", [](const P& p) { return p.amp.bass; }, [](P& p, float x) { p.amp.bass = x; });
+        fl("ampMid", "Amp Mid", -12, 12, 0, 0, "dB", [](const P& p) { return p.amp.mid; }, [](P& p, float x) { p.amp.mid = x; });
+        fl("ampTreble", "Amp Treble", -12, 12, 0, 0, "dB", [](const P& p) { return p.amp.treble; }, [](P& p, float x) { p.amp.treble = x; });
+        fl("ampSag", "Amp Sag", 0, 1, 0.3f, 0, "", [](const P& p) { return p.amp.sag; }, [](P& p, float x) { p.amp.sag = x; });
+        ch("cabType", "Cabinet", { "Off", "1x15 Bass", "8x10 Bass", "4x12 Closed", "1x12 Open", "2x10 Bright", "Custom IR" }, 2,
+           [](const P& p) { return (float)(int)p.amp.cab; }, [](P& p, float x) { p.amp.cab = (tf::CabType)(int)std::lround(x); });
+        fl("cabMix", "Cabinet Mix", 0, 1, 1, 0, "", [](const P& p) { return p.amp.cabMix; }, [](P& p, float x) { p.amp.cabMix = x; });
+        fl("gateThresh", "Gate Threshold", -90, 0, -90, -40, "dB", [](const P& p) { return p.amp.gateDb; }, [](P& p, float x) { p.amp.gateDb = x; });
+        fl("gateRelease", "Gate Release", 5, 500, 80, 80, "ms", [](const P& p) { return p.amp.gateRelease * 1000.0f; }, [](P& p, float x) { p.amp.gateRelease = x * 0.001f; });
         ch("quality", "Quality", { "Normal", "HQ (4x)" }, 0, [](const P& p) { return p.hq ? 1.0f : 0.0f; }, [](P& p, float x) { p.hq = x > 0.5f; });
 
         // processing order (one integer per order) + each block's on/off dot

@@ -12,6 +12,7 @@
 #include "Fx.h"
 #include "Chain.h"
 #include "Grit.h"
+#include "Amp.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -140,7 +141,8 @@ struct Params
     float bite = 0.5f, biteTime = 0.03f;          // extra drive burst at the attack
     GritType gritType = GritType::Classic; float gritTone = 0.5f, gritMix = 1.0f;
     GritType grit2Type = GritType::OdLed; float grit2Drive = 0.5f, grit2Tone = 0.5f, grit2Mix = 1.0f;
-    bool hq = false;                               // 2x oversampled grit
+    bool hq = false;                               // 4x oversampled grit + amp
+    AmpParams amp;
 
     // motion filter
     FilterMode filterMode = FilterMode::Peak;
@@ -262,7 +264,7 @@ public:
     {
         sr = sampleRate;
         for (auto& c : comb) c.init((int)(sr / 15.0f) + 4);
-        gritUnitA.prepare(sr); gritUnitB.prepare(sr);
+        gritUnitA.prepare(sr); gritUnitB.prepare(sr); ampUnit->prepare(sr);
         texture.prepare(sr);
         fxUnit.prepare(sr);
         meterC = std::exp(-1.0f / (0.15f * sr));
@@ -276,7 +278,7 @@ public:
         for (auto& f : pk) f.reset();
         for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
-        gritUnitA.reset(); gritUnitB.reset();
+        gritUnitA.reset(); gritUnitB.reset(); ampUnit->reset();
         for (auto& x : split) x.reset();
         sideHp.reset();
         texture.reset();
@@ -491,10 +493,10 @@ public:
                     case BlkGritA:  gritA(tl, tr); break;
                     case BlkFilter: motionFilter(tl, tr, s); break;
                     case BlkGritB:  gritB(tl, tr); break;
-                    case BlkAmp:    break;
+                    case BlkAmp:    ampUnit->process(p.amp, tl, tr, p.hq); break;
                     case BlkPhaser: fxUnit.processPhaser(p.fx, tl, tr, beatsNow, lastFilterHz); break;
                     case BlkChorus: fxUnit.processChorus(p.fx, tl, tr); break;
-                    case BlkDelay:  break;
+                    case BlkDelay:  fxUnit.processDelay(p.fx, tl, tr, bpm); break;
                     case BlkSpace:  fxUnit.processSpace(p.fx, tl, tr); break;
                     default: break;
                 }
@@ -673,7 +675,10 @@ private:
     float env = 0, vel = 1, t = 0, tPunch = 0, cur = 36, target = 36, bend = 0, modWheel = 0;
     double bpm = 120.0, blockPpq = 0.0, freeT = 0.0; bool hostPlaying = false; int64_t transportSamples = 0;
     double subPhase = 0; std::array<double, 7> uPhase {};
-    std::array<SVF, 2> hpf, pk, pk2; std::array<Comb, 2> comb; GritUnit gritUnitA, gritUnitB; std::array<Crossover, 2> split; SVF sideHp;
+    std::array<SVF, 2> hpf, pk, pk2; std::array<Comb, 2> comb; GritUnit gritUnitA, gritUnitB;
+public:
+    std::unique_ptr<AmpUnit> ampUnit { std::make_unique<AmpUnit>() }; // the plugin hands it custom cabinet IRs
+private: std::array<Crossover, 2> split; SVF sideHp;
     float splitHz = -1.0f;
     std::vector<int> held;
     uint32_t rng = 12345;
@@ -696,10 +701,11 @@ private:
 
 // RMS of the body alone for one scene, rendered through the real engine (for scene level matching)
 // assets the measuring engine needs to sound like the real one (imported table, texture sample)
-struct EngineAssets { const WaveTable* customTable = nullptr; const TexSample* texSample = nullptr; };
+struct EngineAssets { const WaveTable* customTable = nullptr; const TexSample* texSample = nullptr; const ConvIR* cabIR = nullptr; };
 inline void giveAssets(Engine& e, const EngineAssets& a)
 {
     e.customTable.store(a.customTable); e.texture.customTable.store(a.customTable); e.texture.sample.store(a.texSample);
+    e.ampUnit->customIR.store(a.cabIR);
 }
 
 inline float measureSceneLevel(const Params& base, const ScenePatch& scene, float sr = 48000.0f, const EngineAssets& assets = {})

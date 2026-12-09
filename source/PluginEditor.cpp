@@ -108,8 +108,10 @@ Knob::Knob(AudioProcessorValueTreeState& s, const String& id, const String& labe
         const bool isInt = dynamic_cast<AudioParameterInt*>(p) != nullptr;
         const bool zeroIsOff = unit == "Hz" && p->convertFrom0to1(0.0f) <= 0.0f; // e.g. Split, Mono <
         const bool topIsOff = unit == "Hz" && p->convertFrom0to1(1.0f) >= 19999.0f; // e.g. High Cut
-        slider.textFromValueFunction = [unit, isInt, bipolar, zeroIsOff, topIsOff](double v) {
+        const bool bottomIsOff = unit == "dB" && p->convertFrom0to1(0.0f) <= -89.0f;  // e.g. Gate threshold
+        slider.textFromValueFunction = [unit, isInt, bipolar, zeroIsOff, topIsOff, bottomIsOff](double v) {
             if (zeroIsOff && v < 20.0) return String("Off");
+            if (bottomIsOff && v <= -89.5) return String("Off");
             if (topIsOff && v >= 19500.0) return String("Off");
             if (unit == "note") return MidiMessage::getMidiNoteName(roundToInt(v), true, true, 3);
             const double a = std::abs(v);
@@ -753,16 +755,21 @@ void SceneStrip::resized()
 }
 
 // ============================================================ texture: sample slot + generate
-SampleSlot::SampleSlot(TailformProcessor& p) : proc(p)
+SampleSlot::SampleSlot(TailformProcessor& p, Kind k) : proc(p), kind(k)
 {
-    loadBtn.setTooltip("Load a sample for the texture layer (or drop a file here)");
+    if (kind == CabinetIR) loadBtn.setButtonText("LOAD IR");
+    if (kind == TransientSample) loadBtn.setButtonText("LOAD HIT");
+    loadBtn.setTooltip(kind == CabinetIR ? "Load a speaker cabinet impulse response (or drop a file here)"
+                     : kind == TransientSample ? "Load a one-shot for the transient layer (or drop a file here)"
+                     : "Load a sample for the texture layer (or drop a file here)");
     loadBtn.onClick = [this] { browse(); };
     addAndMakeVisible(loadBtn);
 }
 
 void SampleSlot::browse() // a member function: MSVC mis-reads `this` in a lambda nested inside another lambda
 {
-    chooser = std::make_unique<FileChooser>("Load a texture sample", File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser = std::make_unique<FileChooser>(kind == CabinetIR ? "Load a cabinet IR" : kind == TransientSample ? "Load a transient" : "Load a texture sample",
+                                            File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
     chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
                          [safe = Component::SafePointer<SampleSlot>(this)](const FileChooser& fc) {
         const auto f = fc.getResult();
@@ -773,7 +780,7 @@ void SampleSlot::browse() // a member function: MSVC mis-reads `this` in a lambd
 void SampleSlot::load(const File& f)
 {
     String msg;
-    statusError = !proc.loadTextureSample(f, msg);
+    statusError = !(kind == CabinetIR ? proc.loadCabIR(f, msg) : kind == TransientSample ? proc.loadTransientSample(f, msg) : proc.loadTextureSample(f, msg));
     status = msg;
     repaint();
 }
@@ -796,8 +803,14 @@ void SampleSlot::paint(Graphics& g)
     if (dragOver) { g.setColour(pal::accent.withAlpha(0.15f)); g.fillRoundedRectangle(getLocalBounds().toFloat(), 6); }
     g.setFont(pal::font(11.5f));
     g.setColour(statusError ? Colour(0xffff6b6b) : pal::dim);
-    const String name = proc.textureSampleName.isNotEmpty() ? proc.textureSampleName : String("no sample (drop one here)");
+    const String nm = currentName();
+    const String name = nm.isNotEmpty() ? nm : String(kind == CabinetIR ? "no IR (drop one here)" : "no sample (drop one here)");
     g.drawFittedText(status.isNotEmpty() ? status : name, getLocalBounds().withTrimmedTop(54).reduced(2, 0), Justification::centredTop, 3);
+}
+
+String SampleSlot::currentName() const
+{
+    return kind == CabinetIR ? proc.cabIRName : kind == TransientSample ? proc.transientName : proc.textureSampleName;
 }
 
 void SampleSlot::resized() { loadBtn.setBounds(getLocalBounds().withTrimmedTop(16).withHeight(32).reduced(2, 0)); }
@@ -1247,9 +1260,23 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     fg2->add(knob("grit2Drive", "Drive"), K);
     fg2->add(knob("grit2Tone", "Tone"), K);
     fg2->add(knob("grit2Mix", "Mix"), K);
+    cabSlot = std::make_unique<SampleSlot>(proc, SampleSlot::CabinetIR);
+    auto* famp = mkPanel("AMP + CABINET", PageDrive, 1);
+    famp->add(choice("ampType", "Amp"), 120);
+    famp->add(knob("ampGain", "Gain"), K);
+    famp->add(knob("ampBass", "Bass", true), K);
+    famp->add(knob("ampMid", "Mid", true), K);
+    famp->add(knob("ampTreble", "Treble", true), K);
+    famp->add(knob("ampSag", "Sag"), K);
+    famp->add(choice("cabType", "Cabinet"), 120);
+    famp->add(*cabSlot, 110);
+    famp->add(knob("cabMix", "Cab Mix"), K);
+    auto* fgate = mkPanel("GATE", PageDrive, 0);
+    fgate->add(knob("gateThresh", "Threshold"), K);
+    fgate->add(knob("gateRelease", "Release"), K);
     auto* fq = mkPanel("QUALITY", PageDrive, 0);
     fq->add(choice("quality", "Grit"), 112);
-    auto* fan = mkPanel("ANALOG", PageDrive, 1);
+    auto* fan = mkPanel("ANALOG", PageDrive, 0);
     fan->add(knob(ids::analogDrift, "Drift"), K);
     fan->add(choice(ids::analogSat, "Saturation"), 110);
     fan->add(knob(ids::analogAmount, "Amount"), K);
@@ -1266,6 +1293,15 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     fch->add(knob(ids::chorusMix, "Mix"), K);
     fch->add(knob(ids::chorusRate, "Rate"), K);
     fch->add(knob(ids::chorusDepth, "Depth"), K);
+    auto* fdl = mkPanel("DELAY", PageFx, 1);
+    fdl->add(knob("delayMix", "Mix"), K);
+    fdl->addColumn({ &toggle("delaySync", "TEMPO SYNC"), &toggle("delayPingPong", "PING-PONG") }, 110);
+    fdl->add(choice("delayDiv", "Synced"), 80);
+    fdl->add(knob("delayTime", "Free"), K);
+    fdl->add(knob("delayFeedback", "Feedback"), K);
+    fdl->add(knob("delayLowCut", "Low Cut"), K);
+    fdl->add(knob("delayHighCut", "High Cut"), K);
+    fdl->add(knob("delayDuck", "Duck"), K);
     auto* fsp = mkPanel("SPACE (SUB STAYS DRY)", PageFx, 1);
     fsp->add(knob(ids::spaceMix, "Mix"), K);
     fsp->add(knob(ids::spaceSize, "Size"), K);
@@ -1273,7 +1309,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     fsp->add(knob(ids::spaceDamp, "Damping"), K);
     fsp->add(knob(ids::spacePreDelay, "Pre-delay"), K);
     fsp->add(knob(ids::spaceDuck, "Duck"), K);
-    auto* feq = mkPanel("EQ", PageFx, 1);
+    auto* feq = mkPanel("EQ (EVERYTHING)", PageDrive, 1);
     feq->add(knob(ids::eqLowGain, "Low", true), K);
     feq->add(knob(ids::eqLowFreq, "Low Hz"), K);
     feq->add(knob(ids::eqMidGain, "Mid", true), K);
@@ -1282,13 +1318,13 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     feq->add(knob(ids::eqHighGain, "High", true), K);
     feq->add(knob(ids::eqHighFreq, "High Hz"), K);
     feq->add(knob(ids::eqHighCut, "High Cut"), K);
-    auto* out = mkPanel("MASTER", PageFx, 1);
+    auto* out = mkPanel("MASTER", PageFx, 0);
     out->add(knob(ids::glue, "Glue"), K);
     out->add(knob(ids::monoBelow, "Mono <"), K);
     out->add(knob(ids::outGain, "Output"), K);
 
     blockPanels = { { tf::BlkGritA, grit }, { -2, grit }, { tf::BlkFilter, filt }, { tf::BlkEnv, amp }, { -1, sub },
-                    { tf::BlkGritB, fg2 }, { tf::BlkPhaser, fph }, { tf::BlkChorus, fch }, { tf::BlkSpace, fsp }, { -3, feq } };
+                    { tf::BlkGritB, fg2 }, { tf::BlkAmp, famp }, { tf::BlkDelay, fdl }, { tf::BlkPhaser, fph }, { tf::BlkChorus, fch }, { tf::BlkSpace, fsp }, { -3, feq } };
     flowStrip.onJump = [this](int b) { jumpTo(b); };
 
     // page tabs

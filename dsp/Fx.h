@@ -20,7 +20,17 @@ struct FxParams
     float spaceMix = 0.0f, spaceSize = 0.6f, spaceDecay = 2.5f, spaceDamp = 0.5f, spacePreDelay = 0.02f, spaceDuck = 0.5f;
     float eqLowGain = 0, eqLowFreq = 120, eqMidGain = 0, eqMidFreq = 800, eqMidQ = 0.8f, eqHighGain = 0, eqHighFreq = 5000;
     float eqHighCut = 20000.0f;     // >= 19.5 kHz = off
+    // delay
+    float delayMix = 0.0f, delayFeedback = 0.35f, delayMs = 300.0f, delayLowCut = 150.0f, delayHighCut = 5000.0f, delayDuck = 0.5f;
+    bool  delaySync = true, delayPingPong = true; int delayDiv = 3; // 1/8
 };
+
+// tempo-synced delay divisions (beats)
+inline float delaySyncBeats(int i)
+{
+    static const float b[] = { 0.25f, 0.375f, 1.0f / 6.0f, 0.5f, 0.75f, 1.0f / 3.0f, 1.0f, 1.5f, 2.0f / 3.0f, 2.0f };
+    return b[std::clamp(i, 0, 9)];
+}
 
 inline float phaserSyncBeats(int i)
 {
@@ -85,6 +95,7 @@ public:
         sr = sampleRate;
         for (auto& d : chorusDl) d.init((int)(0.05f * sr) + 4);
         for (auto& d : preDl) d.init((int)(0.3f * sr) + 4);
+        for (auto& d : delayDl) d.init((int)(2.1f * sr) + 8);
         static const int lens[8] = { 1117, 1277, 1429, 1601, 1777, 1951, 2137, 2311 }; // mutually prime, ~23-48 ms at 48k
         for (int i = 0; i < 8; ++i) fdn[(size_t)i].init((int)(lens[i] * sr / 48000.0f * 2.2f) + 8);
         static const int ap[4] = { 142, 107, 379, 277 };
@@ -94,6 +105,8 @@ public:
 
     void reset()
     {
+        for (auto& d : delayDl) d.reset();
+        dlyLpL = dlyLpR = dlyHpL = dlyHpR = 0; dlyDuckEnv = 0; dlySmooth = -1;
         for (auto& s : phL) s = 0;
         for (auto& s : phR) s = 0;
         phFbL = phFbR = 0;
@@ -194,6 +207,36 @@ public:
         }
     }
 
+    // delay: tempo-synced or free, ping-pong, filtered repeats, ducked under the dry sound
+    void processDelay(const FxParams& fp, float& l, float& r, double bpm)
+    {
+        if (fp.delayMix <= 0.0f) { dlySmooth = -1; return; }
+        const float inv = 1.0f / sr;
+        float target = fp.delaySync ? delaySyncBeats(fp.delayDiv) * 60.0f / (float)std::max(bpm, 20.0) : fp.delayMs * 0.001f;
+        target = std::clamp(target, 0.005f, 2.0f) * sr;
+        dlySmooth = dlySmooth < 0 ? target : dlySmooth + (target - dlySmooth) * (1.0f - std::exp(-inv / 0.08f)); // glide, no zipper
+        const float wl = delayDl[0].read(dlySmooth), wr = delayDl[1].read(dlySmooth);
+        // feedback path filters (one-pole high + low cut), so repeats get thinner / darker
+        const float cl = 1.0f - std::exp(-2.0f * (float)M_PI * std::clamp(fp.delayHighCut, 200.0f, 0.45f * sr) * inv);
+        const float ch = 1.0f - std::exp(-2.0f * (float)M_PI * std::clamp(fp.delayLowCut, 20.0f, 2000.0f) * inv);
+        dlyLpL += (wl - dlyLpL) * cl; dlyLpR += (wr - dlyLpR) * cl;
+        dlyHpL += (dlyLpL - dlyHpL) * ch; dlyHpR += (dlyLpR - dlyHpR) * ch;
+        const float fl = dlyLpL - dlyHpL, fr = dlyLpR - dlyHpR;
+        const float fb = std::clamp(fp.delayFeedback, 0.0f, 0.95f);
+        if (fp.delayPingPong) { // the input enters on the left, repeats bounce across
+            delayDl[0].push(std::tanh(0.5f * (l + r) + fb * fr));
+            delayDl[1].push(std::tanh(fb * fl));
+        } else {
+            delayDl[0].push(std::tanh(l + fb * fl));
+            delayDl[1].push(std::tanh(r + fb * fr));
+        }
+        const float lvl = std::abs(l) + std::abs(r);
+        dlyDuckEnv = lvl > dlyDuckEnv ? dlyDuckEnv + (lvl - dlyDuckEnv) * (1.0f - std::exp(-inv / 0.005f))
+                                      : dlyDuckEnv + (lvl - dlyDuckEnv) * (1.0f - std::exp(-inv / 0.2f));
+        const float duck = 1.0f - std::clamp(fp.delayDuck * dlyDuckEnv * 1.5f, 0.0f, 0.95f);
+        l += fl * fp.delayMix * duck; r += fr * fp.delayMix * duck;
+    }
+
     // final EQ on everything (sub included)
     void processEq(const FxParams& fp, float& l, float& r)
     {
@@ -225,7 +268,8 @@ private:
     float sr = 48000;
     std::array<float, 12> phL {}, phR {};
     float phFbL = 0, phFbR = 0; double phPhase = 0, chPhase = 0;
-    std::array<DelayLine, 2> chorusDl, preDl;
+    std::array<DelayLine, 2> chorusDl, preDl, delayDl;
+    float dlyLpL = 0, dlyLpR = 0, dlyHpL = 0, dlyHpR = 0, dlyDuckEnv = 0, dlySmooth = -1;
     std::array<DelayLine, 8> fdn;
     std::array<DelayLine, 4> diff; std::array<float, 4> diffLen {};
     std::array<float, 8> damp {};
