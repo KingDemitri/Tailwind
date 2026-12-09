@@ -99,6 +99,11 @@ public:
     bool loadTransientSample(const juce::File& f, juce::String& message);
     juce::String transientName; // empty = built-in hits only
 
+    // ---- resampling (message thread)
+    juce::String resampleToWavetable();               // the current sound becomes the custom wavetable; returns a status line
+    juce::File renderNoteToWav(int note, double seconds); // for dragging a note out into the DAW
+    tf::Params snapshotParams();                      // everything the engine needs, as it stands now
+
     // ---- custom wavetable (message thread)
     bool importWavetableFile(const juce::File& f, juce::String& message);
     void setCustomFrames(std::vector<std::vector<float>> frames, const juce::String& name);

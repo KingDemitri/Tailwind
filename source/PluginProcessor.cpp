@@ -614,6 +614,83 @@ void TailformProcessor::timerCallback()
     scenesDirty = true;
 }
 
+// ---------------- resampling ----------------
+tf::Params TailformProcessor::snapshotParams()
+{
+    tf::Params p; refs.read(p);
+    const auto ls = getLanes();
+    for (int i = 0; i < tf::NumLanes; ++i) p.lane(i) = ls[(size_t)i];
+    {
+        const juce::SpinLock::ScopedLockType sl(laneLock);
+        p.scenes = sceneStore; p.sceneGain = sceneGains;
+    }
+    p.editScene = editScene.load();
+    return p;
+}
+
+static void renderEngine(tf::Engine& e, int note, double seconds, float sr, std::vector<float>& L, std::vector<float>& R)
+{
+    const int n = (int)(seconds * sr), noteLen = (int)((seconds - 0.4) * sr);
+    L.assign((size_t)n, 0.0f); R.assign((size_t)n, 0.0f);
+    e.noteOn(note, 1.0f);
+    for (int pos = 0; pos < n; pos += 256) {
+        if (pos <= noteLen && pos + 256 > noteLen) e.noteOff(note);
+        e.process(L.data() + pos, R.data() + pos, std::min(256, n - pos));
+    }
+}
+
+juce::String TailformProcessor::resampleToWavetable()
+{
+    // render the body as it sounds (grit, filter, texture, amp...) without the parts a single cycle can't hold:
+    // the sub (it stays separate), unison detune, pitch movement, and time-based effects
+    auto p = snapshotParams();
+    p.subLevel = 0; p.transOn = false; p.click = 0; p.monoBelow = 0; p.punchSemis = 0; p.bendRange = 0;
+    p.drift = tf::Lane{ { 0, 0 } }; p.analogDrift = 0;
+    p.fx.delayMix = 0; p.fx.spaceMix = 0; p.fx.chorusMix = 0;
+    for (auto& sc : p.scenes) { sc[tf::SF_Unison] = 1; sc[tf::SF_Detune] = 0; }
+    p.unison = 1; p.detuneCents = 0;
+    p.sustain = 1; p.release = 0.05f;
+    tf::Engine e; giveAssets(e, { customTable.get(), texSample.get(), cabConv.get() });
+    e.p = p; e.prepare(48000.0f); e.setTransport(lastBpm.load(), false, 0.0);
+    std::vector<float> L, R; renderEngine(e, 36, 2.4, 48000.0f, L, R);
+    std::vector<float> mono(L.size());
+    for (size_t i = 0; i < L.size(); ++i) mono[i] = 0.5f * (L[i] + R[i]);
+    mono.resize((size_t)(2.0 * 48000)); // the held part
+    float pk = 0; for (float v : mono) pk = std::max(pk, std::abs(v));
+    if (pk < 1e-4f) return "Nothing to resample: the body is silent";
+    auto res = tf::importWavetable(std::move(mono), 48000.0, 0, 32);
+    if (!res.ok()) return "Resample failed: " + juce::String(res.error);
+    captureIfChanged(true);
+    static int counter = 0;
+    setCustomFrames(std::move(res.frames), "Resampled " + juce::String(++counter));
+    setParam(ids::table, (float)tf::Engine::customTableIndex());
+    ++stateVersion;
+    return "Resampled into the custom table (" + juce::String(res.mode) + ")";
+}
+
+juce::File TailformProcessor::renderNoteToWav(int note, double seconds)
+{
+    auto p = snapshotParams();
+    const float sr = getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f;
+    tf::Engine e; giveAssets(e, { customTable.get(), texSample.get(), cabConv.get() });
+    e.p = p; e.prepare(sr); e.setTransport(lastBpm.load(), false, 0.0);
+    e.transient.userSample.store(hitSample.get());
+    std::vector<float> L, R; renderEngine(e, note, seconds + std::max(0.0, getTailLengthSeconds() - 0.2), sr, L, R);
+    auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Tailform");
+    dir.createDirectory();
+    auto name = presetName.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_").trim();
+    if (name.isEmpty()) name = "Tailform";
+    auto f = dir.getChildFile(name + " " + juce::MidiMessage::getMidiNoteName(note, true, true, 3) + ".wav");
+    f.deleteFile();
+    juce::AudioBuffer<float> b(2, (int)L.size());
+    b.copyFrom(0, 0, L.data(), (int)L.size()); b.copyFrom(1, 0, R.data(), (int)R.size());
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream>(f);
+    if (auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions{}.withSampleRate(sr).withNumChannels(2).withBitsPerSample(24)))
+        w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+    return f;
+}
+
 // ---------------- custom wavetables ----------------
 // Serum writes the frame size into a 'clm ' chunk: "<!>2048 ..."
 static int readClmFrameSize(const juce::File& f)

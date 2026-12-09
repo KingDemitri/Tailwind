@@ -149,12 +149,21 @@ public:
     void fileDragEnter(const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
     void fileDragExit(const juce::StringArray&) override { dragOver = false; repaint(); }
     void filesDropped(const juce::StringArray& files, int, int) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void setView(int v);
 private:
     float currentMorph() const;
     void importFile(const juce::File& f);
     void browse();
+    void paintWave(juce::Graphics&);
+    void paintFilter(juce::Graphics&);
+    void paintScope(juce::Graphics&);
     TailformProcessor& proc;
-    juce::TextButton importBtn { "IMPORT" };
+    juce::TextButton importBtn { "IMPORT" }, resampleBtn { "RESAMPLE" };
+    juce::TextButton viewBtn[3];
+    juce::Rectangle<float> dragArea; bool dragStarted = false;
+    int view = 0; // 0 wavetable, 1 filter response, 2 scope + meter
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String status; juce::uint32 statusUntil = 0; bool statusError = false, dragOver = false;
     juce::ComboBox tableBox;
@@ -219,6 +228,21 @@ private:
     juce::String status;
 };
 
+// one macro: its knob plus three target rows (where it goes, how far, either direction)
+class MacroUnit : public juce::Component
+{
+public:
+    MacroUnit(juce::AudioProcessorValueTreeState& s, int index);
+    void resized() override;
+    void paint(juce::Graphics&) override;
+private:
+    std::unique_ptr<Knob> knob;
+    std::array<juce::ComboBox, tf::MacroSlots> dest;
+    std::array<juce::Slider, tf::MacroSlots> amount;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> destAtt;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> amtAtt;
+};
+
 // The signal-flow strip: click a block to jump to it, drag to reorder, dot = on/off, glow = signal through it
 class FlowStrip : public juce::Component
 {
@@ -255,10 +279,42 @@ private:
     bool isRedo;
 };
 
+// searchable preset browser with favourites and the user folder (opens over the curve editor)
+class PresetBrowser : public juce::Component, private juce::ListBoxModel
+{
+public:
+    explicit PresetBrowser(TailformProcessor& p);
+    void refresh();                 // rebuild the list (presets, favourites, search)
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed(const juce::KeyPress& k) override;
+    std::function<void()> onClose;
+    struct Item { juce::String name, category, key; int factory = -1; juce::File file; };
+    const std::vector<Item>& shown() const { return items; }
+    void loadRow(int row);
+    void toggleFavourite(int row);
+private:
+    int getNumRows() override { return (int)items.size(); }
+    void paintListBoxItem(int row, juce::Graphics&, int w, int h, bool selected) override;
+    void listBoxItemClicked(int row, const juce::MouseEvent&) override;
+    void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override;
+    static juce::File favouritesFile();
+    void loadFavourites(); void saveFavourites();
+    TailformProcessor& proc;
+    juce::TextEditor search;
+    juce::ListBox list { "presets", this };
+    juce::TextButton closeBtn { "CLOSE" }, folderBtn { "FOLDER" };
+    std::vector<juce::TextButton*> catButtons; std::vector<std::unique_ptr<juce::TextButton>> catOwned;
+    juce::StringArray categories; juce::String category { "ALL" };
+    juce::StringArray favourites;
+    std::vector<Item> items;
+};
+
 class PresetBar : public juce::Component
 {
 public:
     explicit PresetBar(TailformProcessor& p);
+    std::function<void()> onBrowse;
     void refresh();
     void tick(); // enable / disable undo + redo
     void paint(juce::Graphics&) override;
@@ -294,6 +350,7 @@ private:
     PresetBar presetBar;
     FlowStrip flowStrip;
     LaneEditor laneEditor;
+    PresetBrowser browser;
     WaveView waveView;
     SceneStrip sceneStrip;
     std::vector<std::unique_ptr<Knob>> knobs;
@@ -306,6 +363,7 @@ private:
     std::array<std::array<std::vector<Panel*>, 2>, NumPages> pageRows; // two rows of panels per page
     juce::TextButton pageBtn[NumPages];
     std::unique_ptr<SampleSlot> sampleSlot, cabSlot, hitSlot;
+    std::vector<std::unique_ptr<MacroUnit>> macroUnits;
     std::unique_ptr<GeneratePanel> generatePanel;
     void showPage(int page);
     void jumpTo(int block);

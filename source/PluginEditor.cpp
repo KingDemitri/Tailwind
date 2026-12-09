@@ -595,6 +595,36 @@ WaveView::WaveView(TailformProcessor& p) : proc(p)
     importBtn.setTooltip("Load a wavetable, single cycle or any sample (or drag a file onto this panel)");
     importBtn.onClick = [this] { browse(); };
     addAndMakeVisible(importBtn);
+    resampleBtn.setTooltip("Turn the current sound (grit, filter, texture...) into the custom wavetable, then keep processing it");
+    resampleBtn.onClick = [this] {
+        status = proc.resampleToWavetable(); statusError = status.startsWith("Nothing") || status.startsWith("Resample failed");
+        statusUntil = Time::getMillisecondCounter() + 4000; setView(0); repaint();
+    };
+    addAndMakeVisible(resampleBtn);
+    const char* names[] = { "WAVE", "FILTER", "SCOPE" };
+    for (int i = 0; i < 3; ++i) {
+        viewBtn[i].setButtonText(names[i]); viewBtn[i].setRadioGroupId(99); viewBtn[i].setClickingTogglesState(true);
+        viewBtn[i].onClick = [this, i] { if (viewBtn[i].getToggleState()) setView(i); };
+        addAndMakeVisible(viewBtn[i]);
+    }
+    viewBtn[0].setToggleState(true, dontSendNotification);
+}
+
+void WaveView::setView(int v)
+{
+    view = v;
+    viewBtn[v].setToggleState(true, dontSendNotification);
+    repaint();
+}
+
+// drag a rendered note out of the plugin into the DAW
+void WaveView::mouseDown(const MouseEvent&) { dragStarted = false; }
+void WaveView::mouseDrag(const MouseEvent& e)
+{
+    if (dragStarted || !dragArea.contains(e.mouseDownPosition) || e.getDistanceFromDragStart() < 5) return;
+    dragStarted = true;
+    const auto f = proc.renderNoteToWav(36, 2.0);
+    if (f.existsAsFile()) DragAndDropContainer::performExternalDragDropOfFiles({ f.getFullPathName() }, false, this);
 }
 
 static bool isAudioFile(const File& f) { return f.hasFileExtension("wav;aif;aiff;flac;ogg;mp3"); }
@@ -640,8 +670,97 @@ float WaveView::currentMorph() const
     return jlimit(0.0f, 1.0f, base + proc.apvts.getRawParameterValue(ids::morphOffset)->load());
 }
 
+// the motion filter's response right now (follows the curve, scenes, macros), drawn from its transfer function
+void WaveView::paintFilter(Graphics& g)
+{
+    auto& e = proc.engine();
+    const int mode = e.uiFilterMode.load(); const float fc = e.uiFilterHz.load(), q = jmax(0.5f, e.uiFilterQ.load());
+    const float gain = e.uiFilterGain.load(), fb = e.uiCombFb.load();
+    const float sr = proc.getSampleRate() > 0 ? (float)proc.getSampleRate() : 48000.0f;
+    const auto a = area;
+    g.setColour(pal::border.withAlpha(0.6f));
+    for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f }) {
+        const float x = a.getX() + a.getWidth() * std::log(f / 20.0f) / std::log(1000.0f);
+        g.drawVerticalLine((int)x, a.getY(), a.getBottom());
+        g.setColour(pal::dim); g.setFont(pal::font(10.5f));
+        g.drawText(f >= 1000 ? String(f / 1000.0f, 0) + "k" : String((int)f), (int)x - 15, (int)a.getBottom() + 1, 30, 12, Justification::centred);
+        g.setColour(pal::border.withAlpha(0.6f));
+    }
+    auto yOf = [&](float db) { return a.getY() + a.getHeight() * (1.0f - (jlimit(-36.0f, 24.0f, db) + 36.0f) / 60.0f); };
+    g.setColour(pal::border); g.drawHorizontalLine((int)yOf(0), a.getX(), a.getRight());
+    using C = std::complex<double>;
+    const double wc = std::tan(MathConstants<double>::pi * fc / sr);
+    Path p;
+    for (int i = 0; i <= 240; ++i) {
+        const double f = 20.0 * std::pow(1000.0, i / 240.0);
+        const C s(0.0, std::tan(MathConstants<double>::pi * std::min(f, 0.49 * sr) / sr) / wc);
+        const C den = s * s + s / (double)q + 1.0;
+        C h = 1.0;
+        switch ((tf::FilterMode)mode) {
+            case tf::FilterMode::Peak: case tf::FilterMode::PeakComb: h = (1.0 + (double)gain * (s / den)) / (1.0 + 0.3 * gain); break;
+            case tf::FilterMode::LowPass12: h = 1.0 / den; break;
+            case tf::FilterMode::LowPass24: h = (1.0 / (s * s + s / 0.5412 + 1.0)) * (1.0 / den); break;
+            case tf::FilterMode::HighPass: h = s * s / den; break;
+            case tf::FilterMode::BandPass: h = (s / (double)q) / den; break;
+            case tf::FilterMode::Notch: h = (s * s + 1.0) / den; break;
+            case tf::FilterMode::Acid: { const double k = jlimit(0.0, 1.0, (q - 0.5) / 12.0) * 3.95; const C one = 1.0 + s;
+                                         h = (1.0 + 0.3 * k) / (one * one * one * one + k); break; }
+            default: break;
+        }
+        if (mode == (int)tf::FilterMode::Comb || mode == (int)tf::FilterMode::PeakComb) {
+            const double d = sr / std::max(fc, 20.0f);
+            const C z = std::polar(1.0, -2.0 * MathConstants<double>::pi * f / sr * d);
+            h *= (1.0 - 0.5 * std::abs(fb)) / (1.0 - (double)fb * z);
+        }
+        const float db = (float)(20.0 * std::log10(std::max(std::abs(h), 1e-6)));
+        const float x = a.getX() + a.getWidth() * (float)i / 240.0f;
+        if (i == 0) p.startNewSubPath(x, yOf(db)); else p.lineTo(x, yOf(db));
+    }
+    g.setColour(pal::lane(tf::LaneFilter).withAlpha(0.25f)); g.strokePath(p, PathStrokeType(6.0f));
+    g.setColour(pal::lane(tf::LaneFilter)); g.strokePath(p, PathStrokeType(2.0f));
+    g.setColour(pal::dim); g.setFont(pal::font(12.0f));
+    g.drawText(String(roundToInt(fc)) + " Hz", area.toNearestInt().withTop((int)area.getBottom()).withHeight(14), Justification::centredRight);
+    if (mode == (int)tf::FilterMode::Off) g.drawText("filter off", area.toNearestInt().withTop((int)area.getBottom()).withHeight(14), Justification::centredLeft);
+}
+
+// the output: a few cycles locked to the note, plus a level meter
+void WaveView::paintScope(Graphics& g)
+{
+    auto& e = proc.engine();
+    const int w = e.scopeWrite.load(std::memory_order_acquire);
+    const float sr = proc.getSampleRate() > 0 ? (float)proc.getSampleRate() : 48000.0f;
+    const float period = sr / jmax(20.0f, e.uiPitchHz.load());
+    const int span = jlimit(256, tf::Engine::ScopeSize / 2, (int)(period * 3.0f));
+    // trigger: the last rising zero crossing that leaves a full span after it
+    int start = (w - span - 1 + tf::Engine::ScopeSize) & (tf::Engine::ScopeSize - 1);
+    for (int k = 0; k < (int)period * 2 && k < tf::Engine::ScopeSize / 2; ++k) {
+        const int i = (w - span - 2 - k + 2 * tf::Engine::ScopeSize) & (tf::Engine::ScopeSize - 1), j = (i + 1) & (tf::Engine::ScopeSize - 1);
+        if (e.scope[(size_t)i] < 0.0f && e.scope[(size_t)j] >= 0.0f) { start = j; break; }
+    }
+    auto a = area.withTrimmedRight(26);
+    g.setColour(pal::border); g.drawHorizontalLine((int)a.getCentreY(), a.getX(), a.getRight());
+    Path p;
+    for (int i = 0; i < span; ++i) {
+        const float v = jlimit(-1.0f, 1.0f, e.scope[(size_t)((start + i) & (tf::Engine::ScopeSize - 1))]);
+        const float x = a.getX() + a.getWidth() * (float)i / (float)(span - 1), y = a.getCentreY() - v * a.getHeight() * 0.48f;
+        if (i == 0) p.startNewSubPath(x, y); else p.lineTo(x, y);
+    }
+    g.setColour(pal::accent.withAlpha(0.25f)); g.strokePath(p, PathStrokeType(5.0f));
+    g.setColour(pal::accent); g.strokePath(p, PathStrokeType(1.8f));
+    // meter
+    auto m = area.withLeft(area.getRight() - 18);
+    for (int c = 0; c < 2; ++c) {
+        auto bar = m.withWidth(7.0f).withX(m.getX() + 9.0f * (float)c);
+        const float pk = c == 0 ? e.uiPeakL.load() : e.uiPeakR.load();
+        const float db = 20.0f * std::log10(jmax(pk, 1e-5f)), h = jlimit(0.0f, 1.0f, (db + 48.0f) / 48.0f);
+        g.setColour(pal::track); g.fillRect(bar);
+        g.setColour(db > -1.0f ? Colour(0xffff5a5a) : pal::lane(4)); g.fillRect(bar.withTop(bar.getBottom() - bar.getHeight() * h));
+    }
+}
+
 void WaveView::tick()
 {
+    if (view != 0) repaint(); // filter + scope are live
     const float m = currentMorph();
     const int t = (int)proc.apvts.getRawParameterValue(ids::table)->load();
     if (std::abs(m - shownMorph) > 0.002f || t != shownTable) { shownMorph = m; shownTable = t; repaint(); }
@@ -656,6 +775,11 @@ void WaveView::resized()
     importBtn.setBounds(row.removeFromRight(78));
     row.removeFromRight(6);
     tableBox.setBounds(row);
+    auto bottom = r.removeFromBottom(34).reduced(0, 4);
+    for (int i = 0; i < 3; ++i) viewBtn[i].setBounds(bottom.removeFromLeft(66).reduced(1, 0));
+    dragArea = bottom.removeFromRight(84).toFloat();
+    bottom.removeFromRight(6);
+    resampleBtn.setBounds(bottom.removeFromRight(92));
     area = r.toFloat().reduced(4, 14);
 }
 
@@ -666,6 +790,19 @@ void WaveView::paint(Graphics& g)
     g.setColour(pal::border); g.drawRoundedRectangle(bounds, 8.0f, 1.0f);
     g.setColour(pal::accent); g.setFont(pal::font(13.0f, true));
     g.drawText("WAVETABLE", 14, 12, 100, 18, Justification::left);
+    // drag-out handle
+    g.setColour(pal::panelHi); g.fillRoundedRectangle(dragArea, 5.0f);
+    g.setColour(pal::border); g.drawRoundedRectangle(dragArea, 5.0f, 1.0f);
+    g.setColour(pal::text); g.setFont(pal::font(12.0f, true));
+    g.drawText("DRAG WAV", dragArea, Justification::centred);
+    if (view == 1) { paintFilter(g); return; }
+    if (view == 2) { paintScope(g); return; }
+    paintWave(g);
+}
+
+void WaveView::paintWave(Graphics& g)
+{
+    auto bounds = getLocalBounds().toFloat().reduced(0.5f);
 
     const bool isCustom = shownTable >= tf::Engine::customTableIndex();
     const tf::WaveTable* custom = proc.customTableForUI();
@@ -700,9 +837,9 @@ void WaveView::paint(Graphics& g)
     drawFrame(m, depthX * m, depthY * m, 0.85f, pal::lane(tf::LaneMorph).withAlpha(0.25f), 6.0f);
     drawFrame(m, depthX * m, depthY * m, 0.85f, pal::lane(tf::LaneMorph), 2.2f);
     g.setColour(pal::dim); g.setFont(pal::font(12.0f));
-    g.drawText("morph " + String(m, 2), getLocalBounds().reduced(14, 8), Justification::bottomRight);
+    g.drawText("morph " + String(m, 2), area.toNearestInt().withTop((int)area.getBottom()).withHeight(14), Justification::centredRight);
     if (isCustom && proc.customName.isNotEmpty())
-        g.drawText(proc.customName, getLocalBounds().reduced(14, 8), Justification::bottomLeft);
+        g.drawText(proc.customName, area.toNearestInt().withTop((int)area.getBottom()).withHeight(14), Justification::centredLeft);
     if (status.isNotEmpty()) {
         auto box = getLocalBounds().toFloat().reduced(14, 0).withHeight(26).withY(50);
         g.setColour(Colour(0xee101114)); g.fillRoundedRectangle(box, 5);
@@ -881,7 +1018,7 @@ PresetBar::PresetBar(TailformProcessor& p) : proc(p)
 {
     prev.onClick = [this] { step(-1); };
     next.onClick = [this] { step(1); };
-    nameBtn.onClick = [this] { showMenu(); };
+    nameBtn.onClick = [this] { if (onBrowse) onBrowse(); else showMenu(); };
     saveBtn.onClick = [this] { saveAs(); };
     initBtn.onClick = [this] { proc.initPreset(); };
     undoBtn.onClick = [this] { proc.undo(); tick(); };
@@ -1007,6 +1144,186 @@ void PresetBar::resized()
     initBtn.setBounds(right.removeFromRight(76));
     right.removeFromRight(8);
     saveBtn.setBounds(right.removeFromRight(76));
+}
+
+// ============================================================ preset browser
+PresetBrowser::PresetBrowser(TailformProcessor& p) : proc(p)
+{
+    search.setTextToShowWhenEmpty("search presets...", pal::dim);
+    search.setFont(pal::font(15.0f));
+    search.setColour(TextEditor::backgroundColourId, pal::bg);
+    search.setColour(TextEditor::outlineColourId, pal::border);
+    search.setColour(TextEditor::textColourId, pal::text);
+    search.onTextChange = [this] { refresh(); };
+    search.onEscapeKey = [this] { if (onClose) onClose(); };
+    search.onReturnKey = [this] { if (!items.empty()) { loadRow(jmax(0, list.getSelectedRow())); if (onClose) onClose(); } };
+    addAndMakeVisible(search);
+    list.setRowHeight(26);
+    list.setColour(ListBox::backgroundColourId, pal::bg);
+    list.setColour(ListBox::outlineColourId, pal::border);
+    addAndMakeVisible(list);
+    closeBtn.onClick = [this] { if (onClose) onClose(); };
+    folderBtn.onClick = [] { TailformProcessor::userPresetFolder().startAsProcess(); };
+    addAndMakeVisible(closeBtn); addAndMakeVisible(folderBtn);
+    categories.add("ALL"); categories.add("FAVOURITES"); categories.add("USER");
+    for (auto& fp : proc.factory()) categories.addIfNotAlreadyThere(fp.category);
+    for (auto& c : categories) {
+        catOwned.push_back(std::make_unique<TextButton>(c));
+        auto* b = catOwned.back().get();
+        b->setRadioGroupId(55); b->setClickingTogglesState(true);
+        b->onClick = [this, b, c] { if (b->getToggleState()) { category = c; refresh(); } };
+        catButtons.push_back(b); addAndMakeVisible(*b);
+    }
+    catButtons[0]->setToggleState(true, dontSendNotification);
+    loadFavourites();
+    refresh();
+}
+
+File PresetBrowser::favouritesFile() { return TailformProcessor::userPresetFolder().getParentDirectory().getChildFile("favourites.txt"); }
+void PresetBrowser::loadFavourites() { favourites.clear(); favouritesFile().readLines(favourites); favourites.removeEmptyStrings(); }
+void PresetBrowser::saveFavourites() { favouritesFile().replaceWithText(favourites.joinIntoString("\n")); }
+
+void PresetBrowser::refresh()
+{
+    items.clear();
+    const auto q = search.getText().trim().toLowerCase();
+    auto want = [&](const Item& it) {
+        if (category == "FAVOURITES" && !favourites.contains(it.key)) return false;
+        if (category == "USER" && it.factory >= 0) return false;
+        if (category != "ALL" && category != "FAVOURITES" && category != "USER" && it.category != category) return false;
+        return q.isEmpty() || it.name.toLowerCase().contains(q) || it.category.toLowerCase().contains(q);
+    };
+    for (int i = 0; i < (int)proc.factory().size(); ++i) {
+        Item it; it.name = proc.factory()[(size_t)i].name; it.category = proc.factory()[(size_t)i].category;
+        it.factory = i; it.key = "factory:" + it.name;
+        if (want(it)) items.push_back(it);
+    }
+    auto files = TailformProcessor::userPresetFolder().findChildFiles(File::findFiles, false, "*.tfpreset");
+    files.sort();
+    for (auto& f : files) {
+        Item it; it.name = f.getFileNameWithoutExtension(); it.category = "USER"; it.file = f; it.key = "user:" + it.name;
+        if (want(it)) items.push_back(it);
+    }
+    list.updateContent(); list.repaint();
+}
+
+void PresetBrowser::loadRow(int row)
+{
+    if (row < 0 || row >= (int)items.size()) return;
+    const auto& it = items[(size_t)row];
+    if (it.factory >= 0) proc.loadFactoryPreset(it.factory); else proc.loadUserPreset(it.file);
+    list.repaint();
+}
+
+void PresetBrowser::toggleFavourite(int row)
+{
+    if (row < 0 || row >= (int)items.size()) return;
+    const auto key = items[(size_t)row].key;
+    if (favourites.contains(key)) favourites.removeString(key); else favourites.add(key);
+    saveFavourites();
+    if (category == "FAVOURITES") refresh(); else list.repaint();
+}
+
+void PresetBrowser::paintListBoxItem(int row, Graphics& g, int w, int h, bool selected)
+{
+    if (row < 0 || row >= (int)items.size()) return;
+    const auto& it = items[(size_t)row];
+    const bool current = (it.factory >= 0 && it.factory == proc.factoryIndex) || (it.factory < 0 && proc.factoryIndex < 0 && it.name == proc.presetName);
+    if (selected || current) { g.setColour(pal::accent.withAlpha(current ? 0.22f : 0.1f)); g.fillRect(0, 0, w, h); }
+    const bool fav = favourites.contains(it.key);
+    g.setColour(fav ? pal::accent : pal::track); g.setFont(pal::font(17.0f));
+    g.drawText(fav ? juce::String(juce::CharPointer_UTF8("\xe2\x98\x85")) : juce::String(juce::CharPointer_UTF8("\xe2\x98\x86")), 6, 0, 24, h, Justification::centred);
+    g.setColour(pal::text); g.setFont(pal::font(14.5f, current));
+    g.drawText(it.name, 36, 0, w - 220, h, Justification::centredLeft);
+    g.setColour(pal::dim); g.setFont(pal::font(12.5f));
+    g.drawText(it.category, w - 190, 0, 180, h, Justification::centredRight);
+}
+
+void PresetBrowser::listBoxItemClicked(int row, const MouseEvent& e)
+{
+    if (e.x < 34) { toggleFavourite(row); return; }
+    loadRow(row); // audition: click loads, double-click loads and closes
+}
+
+void PresetBrowser::listBoxItemDoubleClicked(int row, const MouseEvent&) { loadRow(row); if (onClose) onClose(); }
+
+bool PresetBrowser::keyPressed(const KeyPress& k)
+{
+    if (k == KeyPress::escapeKey) { if (onClose) onClose(); return true; }
+    return false;
+}
+
+void PresetBrowser::paint(Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour(pal::panel); g.fillRoundedRectangle(r, 8.0f);
+    g.setColour(pal::accent.withAlpha(0.6f)); g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.2f);
+    g.setColour(pal::dim); g.setFont(pal::font(12.0f));
+    g.drawText(String((int)items.size()) + " presets  -  click to try, double-click to keep, star to favourite",
+               getLocalBounds().reduced(14, 8), Justification::bottomLeft);
+}
+
+void PresetBrowser::resized()
+{
+    auto r = getLocalBounds().reduced(12);
+    r.removeFromBottom(20);
+    auto top = r.removeFromTop(34);
+    closeBtn.setBounds(top.removeFromRight(80));
+    top.removeFromRight(6);
+    folderBtn.setBounds(top.removeFromRight(80));
+    top.removeFromRight(10);
+    search.setBounds(top);
+    r.removeFromTop(8);
+    auto cats = r.removeFromLeft(190);
+    const int ch = jmin(28, cats.getHeight() / jmax(1, (int)catButtons.size()));
+    for (auto* b : catButtons) b->setBounds(cats.removeFromTop(ch).reduced(0, 1));
+    r.removeFromLeft(10);
+    list.setBounds(r);
+}
+
+// ============================================================ macros
+MacroUnit::MacroUnit(AudioProcessorValueTreeState& s, int index)
+{
+    const String base = "macro" + String(index + 1);
+    knob = std::make_unique<Knob>(s, base, "Macro " + String(index + 1));
+    addAndMakeVisible(*knob);
+    for (int k = 0; k < tf::MacroSlots; ++k) {
+        auto& d = dest[(size_t)k]; auto& a = amount[(size_t)k];
+        const String did = base + "Dest" + String(k + 1), aid = base + "Amt" + String(k + 1);
+        destAtt.push_back(std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment>(s, did, d));
+        if (auto* p = dynamic_cast<AudioParameterChoice*>(s.getParameter(did))) { d.addItemList(p->choices, 1); d.setSelectedItemIndex(p->getIndex(), dontSendNotification); }
+        a.setSliderStyle(Slider::LinearBarVertical);
+        a.setSliderStyle(Slider::LinearBar);
+        a.setTextBoxStyle(Slider::TextBoxBelow, false, 0, 0);
+        a.setColour(Slider::trackColourId, pal::accent.withAlpha(0.55f));
+        a.setColour(Slider::textBoxTextColourId, pal::text);
+        a.setColour(Slider::textBoxOutlineColourId, pal::border);
+        amtAtt.push_back(std::make_unique<AudioProcessorValueTreeState::SliderAttachment>(s, aid, a));
+        a.textFromValueFunction = [](double v) { return (v > 0.0005 ? "+" : "") + String(roundToInt(v * 100.0)) + "%"; };
+        a.updateText();
+        a.setDoubleClickReturnValue(true, 1.0);
+        addAndMakeVisible(d); addAndMakeVisible(a);
+    }
+}
+
+void MacroUnit::paint(Graphics& g)
+{
+    g.setColour(pal::border); g.drawVerticalLine(getWidth() - 1, 6.0f, (float)getHeight() - 6.0f);
+}
+
+void MacroUnit::resized()
+{
+    auto r = getLocalBounds().reduced(4, 0);
+    knob->setBounds(r.removeFromLeft(74));
+    r.removeFromLeft(4); r.removeFromRight(6);
+    const int rowH = jmin(30, r.getHeight() / tf::MacroSlots);
+    r = r.withSizeKeepingCentre(r.getWidth(), rowH * tf::MacroSlots);
+    for (int k = 0; k < tf::MacroSlots; ++k) {
+        auto row = r.removeFromTop(rowH).reduced(0, 3);
+        amount[(size_t)k].setBounds(row.removeFromRight(52));
+        row.removeFromRight(4);
+        dest[(size_t)k].setBounds(row);
+    }
 }
 
 // ============================================================ flow strip
@@ -1183,7 +1500,7 @@ Knob& TailformEditor::knob(const String& id, const String& label, bool bipolar)
 }
 
 TailformEditor::TailformEditor(TailformProcessor& p)
-    : AudioProcessorEditor(&p), proc(p), presetBar(p), flowStrip(p), laneEditor(p), waveView(p), sceneStrip(p, p.apvts)
+    : AudioProcessorEditor(&p), proc(p), presetBar(p), flowStrip(p), laneEditor(p), browser(p), waveView(p), sceneStrip(p, p.apvts)
 {
     const float savedScale = jlimit(0.6f, 1.6f, proc.editorScale.load()); // read before setResizable() can resize us
     content.setLookAndFeel(&look);
@@ -1193,6 +1510,12 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     content.addAndMakeVisible(laneEditor);
     content.addAndMakeVisible(waveView);
     content.addAndMakeVisible(sceneStrip);
+    content.addChildComponent(browser);
+    presetBar.onBrowse = [this] {
+        if (browser.isVisible()) { browser.setVisible(false); return; }
+        browser.refresh(); browser.setVisible(true); browser.toFront(true);
+    };
+    browser.onClose = [this] { browser.setVisible(false); };
 
     const int K = 66;
     auto mkPanel = [&](const String& t, int page, int row) { panels.push_back(std::make_unique<Panel>(t)); pageRows[(size_t)page][(size_t)row].push_back(panels.back().get()); content.addAndMakeVisible(*panels.back()); return panels.back().get(); };
@@ -1296,7 +1619,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     lnoise->add(knob("noiseBurst", "Burst"), K);
     lnoise->add(knob("noiseBurstTime", "Burst Time"), K);
     auto* ltr = mkPanel("TRANSIENT", PageLayers, 0);
-    ltr->addColumn({ &toggle("transOn", "ON"), &choice("transRoute", "Route") }, 104);
+    ltr->addColumn({ &toggle("transOn", "ON"), &toggle("transRoute", "THROUGH FX") }, 110);
     ltr->add(choice("transType", "Hit"), 112);
     ltr->add(*hitSlot, 104);
     ltr->add(knob("transLevel", "Level"), K);
@@ -1312,6 +1635,11 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     pacid->add(knob("acidPing", "Ping"), K);
     pacid->add(knob("accent", "Accent"), K);
     pacid->add(knob("accentVel", "Accent At"), K);
+    auto* pmac = mkPanel("MACROS  (each moves up to three things; the bar sets how far and which way)", PagePlay, 1);
+    for (int i = 0; i < tf::NumMacros; ++i) {
+        macroUnits.push_back(std::make_unique<MacroUnit>(proc.apvts, i));
+        pmac->add(*macroUnits.back(), 280);
+    }
     auto* pbend = mkPanel("PITCH BEND + MOD WHEEL", PagePlay, 0);
     pbend->add(knob("bendRange", "Bend Range"), K);
     pbend->add(choice("wheelDest", "Wheel"), 110);
@@ -1410,6 +1738,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     laneEditor.setBounds(14, 96, 800, 328);
     waveView.setBounds(824, 96, W - 838, 328);
     sceneStrip.setBounds(14, 432, W - 28, 82);
+    browser.setBounds(14, 96, W - 28, 418);
     auto layoutRow = [&](std::vector<Panel*>& row, int y, int h) {
         if (row.empty()) return;
         int pref = 0; for (auto* pn : row) pref += pn->preferredWidth();

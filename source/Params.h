@@ -106,8 +106,23 @@ inline const std::vector<ExtraParam>& extraParams()
         // ---- play
         v.push_back({ ExtraParam::Int, "bendRange", "Pitch Bend Range", 0, 48, 2, 0, "st", {}, true,
                       [](const P& p) { return p.bendRange; }, [](P& p, float x) { p.bendRange = x; } });
-        ch("wheelDest", "Mod Wheel", { "Morph", "Filter", "Grit", "Pitch drop", "Scene", "Off" }, 0,
+        ch("wheelDest", "Mod Wheel", { "Morph", "Filter", "Grit", "Pitch drop", "Scene", "Off", "Macro 1", "Macro 2", "Macro 3", "Macro 4" }, 0,
            [](const P& p) { return (float)(int)p.wheelDest; }, [](P& p, float x) { p.wheelDest = (tf::ModWheelDest)(int)std::lround(x); });
+        // ---- macros: four knobs, each moving up to three destinations
+        {
+            juce::StringArray dests; for (int d = 0; d < tf::MD_Count; ++d) dests.add(tf::macroDestName(d));
+#define TF_MACRO(i) \
+            fl("macro" #i, "Macro " #i, 0, 1, 0, 0, "", [](const P& p) { return p.macro[i - 1]; }, [](P& p, float x) { p.macro[i - 1] = x; }); \
+            TF_SLOT(i, 1) TF_SLOT(i, 2) TF_SLOT(i, 3)
+#define TF_SLOT(i, k) \
+            ch("macro" #i "Dest" #k, "Macro " #i " Target " #k, dests, 0, \
+               [](const P& p) { return (float)p.macroSlots[i - 1][k - 1].dest; }, [](P& p, float x) { p.macroSlots[i - 1][k - 1].dest = (int)std::lround(x); }); \
+            fl("macro" #i "Amt" #k, "Macro " #i " Amount " #k, -1, 1, 1, 0, "", \
+               [](const P& p) { return p.macroSlots[i - 1][k - 1].amount; }, [](P& p, float x) { p.macroSlots[i - 1][k - 1].amount = x; });
+            TF_MACRO(1) TF_MACRO(2) TF_MACRO(3) TF_MACRO(4)
+#undef TF_SLOT
+#undef TF_MACRO
+        }
         ch("quality", "Quality", { "Normal", "HQ (4x)" }, 0, [](const P& p) { return p.hq ? 1.0f : 0.0f; }, [](P& p, float x) { p.hq = x > 0.5f; });
 
         // processing order (one integer per order) + each block's on/off dot

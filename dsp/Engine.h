@@ -64,7 +64,22 @@ struct Crossover
 
 enum class FilterMode { Off = 0, Peak, Comb, PeakComb, LowPass12, LowPass24, HighPass, BandPass, Notch, Acid };
 enum class NoiseColor { White = 0, Pink, Crackle, Metallic };
-enum class ModWheelDest { Morph = 0, Filter, Grit, PitchDrop, Scene, Off };
+enum class ModWheelDest { Morph = 0, Filter, Grit, PitchDrop, Scene, Off, Macro1, Macro2, Macro3, Macro4 };
+
+// macro destinations: each macro knob moves up to three of these, by a bipolar amount
+enum MacroDest { MD_None = 0, MD_Morph, MD_GritAmount, MD_Bite, MD_GritTone, MD_GritMix, MD_FilterOffset, MD_FilterQ, MD_CombFb,
+                 MD_Detune, MD_Width, MD_BodyLevel, MD_TexLevel, MD_TexShift, MD_Scene, MD_Grit2Drive, MD_AmpGain, MD_NoiseLevel,
+                 MD_PhaserMix, MD_ChorusMix, MD_DelayMix, MD_SpaceMix, MD_SubLevel, MD_Pitch, MD_MotionSpeed, MD_Accent, MD_QuickCutoff,
+                 MD_Count };
+inline const char* macroDestName(int d)
+{
+    static const char* n[MD_Count] = { "-", "Morph", "Grit Amount", "Bite", "Grit Tone", "Grit Mix", "Filter Offset", "Filter Q", "Comb FB",
+        "Detune", "Width", "Body Level", "Texture Level", "Texture Shift", "Scene", "Grit 2 Drive", "Amp Gain", "Noise Level",
+        "Phaser Mix", "Chorus Mix", "Delay Mix", "Space Mix", "Sub Level", "Pitch", "Motion Speed", "Accent", "Quick Cutoff" };
+    return n[std::clamp(d, 0, MD_Count - 1)];
+}
+constexpr int NumMacros = 4, MacroSlots = 3;
+struct MacroSlot { int dest = MD_None; float amount = 1.0f; };
 enum class SceneNoteMode { Off = 0, Velocity, RoundRobin, Random };
 enum class AnalogSat { Off = 0, Tape, Transformer };
 
@@ -174,6 +189,8 @@ struct Params
 
     // play
     ModWheelDest wheelDest = ModWheelDest::Morph;
+    std::array<float, NumMacros> macro {};
+    std::array<std::array<MacroSlot, MacroSlots>, NumMacros> macroSlots {};
 
     // macros (automatable offsets on top of the lanes)
     float motionSpeed = 1.0f, driftAmount = 1.0f, morphOffset = 0.0f, driveAmount = 1.0f, filterOffsetOct = 0.0f;
@@ -366,6 +383,8 @@ public:
         const float speed = std::max(p.motionSpeed, 0.01f);
         const int nScenes = std::clamp(p.sceneCount, 1, MaxScenes);
 
+        computeMacroOffsets();
+        applyGlobalMacros();
         // the scene set for this block: stored scenes, with the edit scene taken live from the knobs
         work = p.scenes;
         const int edit = nScenes > 1 ? std::clamp(p.editScene, 0, nScenes - 1) : 0;
@@ -398,7 +417,8 @@ public:
                 // ---- scene position (control rate)
                 if ((s & 7) == 0 || snapScene) {
                     const float wheelScene = p.wheelDest == ModWheelDest::Scene ? modWheel : 0.0f;
-                    const float tgt = std::clamp(p.sceneLane.eval(laneTime(LaneScene, speed)) + p.sceneMacro + noteSceneOffset + wheelScene, 0.0f, 1.0f);
+                    const float tgt = std::clamp(p.sceneLane.eval(laneTime(LaneScene, speed)) + p.sceneMacro + noteSceneOffset + wheelScene
+                                                 + macroOff[MD_Scene], 0.0f, 1.0f);
                     if (snapScene) { scenePos = tgt; snapScene = false; }
                     else scenePos += (tgt - scenePos) * std::min(1.0f, sceneC * 8.0f);
                     const float x = scenePos * (float)(nScenes - 1);
@@ -406,6 +426,7 @@ public:
                     si1 = std::min(si0 + 1, nScenes - 1);
                     sw = x - (float)si0;
                     sp = nScenes > 1 ? lerpPatch(work[(size_t)si0], work[(size_t)si1], sw) : work[0];
+                    applySceneMacros(sp);
                     sceneLevel = p.levelMatch && nScenes > 1
                                ? p.sceneGain[(size_t)si0] + (p.sceneGain[(size_t)si1] - p.sceneGain[(size_t)si0]) * sw : 1.0f;
                     tableA = &tableFor((int)std::lround(work[(size_t)si0][SF_Table]));
@@ -424,7 +445,8 @@ public:
                 }
                 const float wheelDrop = p.wheelDest == ModWheelDest::PitchDrop ? -36.0f * modWheel : 0.0f; // sub drops, up to 3 octaves
                 const float pitch = cur + p.punchSemis * std::exp(-tPunch / std::max(p.punchTime, 1e-4f))
-                                  + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange + analogCents * 0.01f + wheelDrop;
+                                  + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange + analogCents * 0.01f + wheelDrop
+                                  + 12.0f * macroOff[MD_Pitch];
                 const float f0 = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);
 
                 // ---- sub
@@ -571,7 +593,15 @@ public:
                 outL = std::tanh(k * outL) * kn; outR = std::tanh(k * outR) * kn;
             }
             L[s] = outL * p.outGain; R[s] = outR * p.outGain;
+            scope[(size_t)scopeW] = 0.5f * (L[s] + R[s]); scopeW = (scopeW + 1) & (ScopeSize - 1);
+            peakL = std::max(peakL * meterC, std::abs(L[s])); peakR = std::max(peakR * meterC, std::abs(R[s]));
         }
+        scopeWrite.store(scopeW, std::memory_order_release);
+        uiPeakL.store(peakL, std::memory_order_relaxed); uiPeakR.store(peakR, std::memory_order_relaxed);
+        uiFilterHz.store(lastFilterHz, std::memory_order_relaxed); uiFilterQ.store(sp[SF_FilterQ], std::memory_order_relaxed);
+        uiFilterGain.store(sp[SF_FilterGain], std::memory_order_relaxed); uiCombFb.store(sp[SF_CombFb], std::memory_order_relaxed);
+        uiFilterMode.store((int)std::lround(sp[SF_FilterMode]), std::memory_order_relaxed);
+        uiPitchHz.store(440.0f * std::exp2((cur - 69.0f) / 12.0f), std::memory_order_relaxed);
         for (int b = 0; b < NumBlocks; ++b) {
             if (!p.blockOn[(size_t)b]) blockLevel[(size_t)b] = 0.0f;
             if (!(blockRan >> b & 1u)) blockLevel[(size_t)b] *= std::pow(meterC, (float)n); // fall back when a block is skipped
@@ -594,6 +624,12 @@ public:
     }
 
     std::array<std::atomic<float>, NumBlocks> uiBlockLevel {}; // each block's output level, for the strip's glow
+    // the filter display + scope
+    std::atomic<float> uiFilterHz { 400.0f }, uiFilterQ { 5.0f }, uiFilterGain { 2.0f }, uiCombFb { 0.6f }, uiPitchHz { 65.4f };
+    std::atomic<int> uiFilterMode { 1 };
+    static constexpr int ScopeSize = 4096;
+    std::array<float, ScopeSize> scope {}; std::atomic<int> scopeWrite { 0 }; // mono output ring (readers may see a torn frame: fine for a display)
+    std::atomic<float> uiPeakL { 0.0f }, uiPeakR { 0.0f };
 
 private:
     enum class Stage { Attack, Decay, Release };
@@ -610,6 +646,46 @@ private:
     {
         const float d = std::clamp(sp[SF_Grit2Drive], 0.0f, 1.5f);
         gritUnitB.process(tl, tr, p.grit2Type, p.grit2Type, 0.0f, d, p.grit2Tone, p.grit2Mix, p.hq);
+    }
+
+    // ---- macros: offsets per destination (sum of every macro slot aimed at it), applied on top of the knobs
+    void computeMacroOffsets()
+    {
+        macroOff.fill(0.0f);
+        std::array<float, NumMacros> m = p.macro;
+        const int wd = (int)p.wheelDest - (int)ModWheelDest::Macro1;
+        if (wd >= 0 && wd < NumMacros) m[(size_t)wd] = std::clamp(m[(size_t)wd] + modWheel, 0.0f, 1.0f);
+        for (int i = 0; i < NumMacros; ++i)
+            for (auto& sl : p.macroSlots[(size_t)i])
+                if (sl.dest > MD_None && sl.dest < MD_Count) macroOff[(size_t)sl.dest] += sl.amount * m[(size_t)i];
+    }
+    void applyGlobalMacros()
+    {
+        auto add01 = [](float& v, float o, float hi = 1.0f) { v = std::clamp(v + o * hi, 0.0f, hi); };
+        add01(p.amp.gain, macroOff[MD_AmpGain]); add01(p.noiseLevel, macroOff[MD_NoiseLevel]);
+        add01(p.fx.phaserMix, macroOff[MD_PhaserMix]); add01(p.fx.chorusMix, macroOff[MD_ChorusMix]);
+        add01(p.fx.delayMix, macroOff[MD_DelayMix]); add01(p.fx.spaceMix, macroOff[MD_SpaceMix]);
+        add01(p.subLevel, macroOff[MD_SubLevel]); add01(p.accent, macroOff[MD_Accent]);
+        p.motionSpeed = std::clamp(p.motionSpeed * std::exp2(2.0f * macroOff[MD_MotionSpeed]), 0.1f, 8.0f);
+        p.qeCutoff = std::clamp(p.qeCutoff * std::exp2(4.0f * macroOff[MD_QuickCutoff]), 20.0f, 12000.0f);
+    }
+    void applySceneMacros(ScenePatch& q) const
+    {
+        auto add = [&q](int f, float o, float lo, float hi) { q[f] = std::clamp(q[f] + o, lo, hi); };
+        add(SF_MorphOffset, macroOff[MD_Morph], -1.0f, 1.0f);
+        add(SF_DriveAmount, 2.0f * macroOff[MD_GritAmount], 0.0f, 2.0f);
+        add(SF_Bite, macroOff[MD_Bite], 0.0f, 1.0f);
+        add(SF_GritTone, macroOff[MD_GritTone], 0.0f, 1.0f);
+        add(SF_GritMix, macroOff[MD_GritMix], 0.0f, 1.0f);
+        add(SF_FilterOffset, 4.0f * macroOff[MD_FilterOffset], -4.0f, 4.0f);
+        q[SF_FilterQ] = std::clamp(q[SF_FilterQ] * std::exp2(3.0f * macroOff[MD_FilterQ]), 0.5f, 20.0f);
+        add(SF_CombFb, 0.95f * macroOff[MD_CombFb], -0.95f, 0.95f);
+        add(SF_Detune, 30.0f * macroOff[MD_Detune], 0.0f, 60.0f);
+        add(SF_Width, macroOff[MD_Width], 0.0f, 1.0f);
+        add(SF_ToneLevel, 0.5f * macroOff[MD_BodyLevel], 0.0f, 1.0f);
+        add(SF_TexLevel, 0.5f * macroOff[MD_TexLevel], 0.0f, 1.0f);
+        add(SF_TexShift, 500.0f * macroOff[MD_TexShift], -1000.0f, 1000.0f);
+        add(SF_Grit2Drive, 1.5f * macroOff[MD_Grit2Drive], 0.0f, 1.5f);
     }
 
     // acid: a four-pole ladder that saturates inside its feedback loop. Resonance thins the bass and squelches;
@@ -777,7 +853,8 @@ private: std::array<Crossover, 2> split; SVF sideHp;
     bool snapScene = true, phaseResetPending = false;
     TextureParams texNow {};
     Fx fxUnit; float lastFilterHz = 400.0f;
-    BodyNoise noise;
+    BodyNoise noise; std::array<float, MD_Count> macroOff {};
+    int scopeW = 0; float peakL = 0, peakR = 0;
     std::array<std::array<float, 4>, 2> ladder {}; float accentEnv = 0, accentCharge = 0; int pingLeft = 0;
     float gritDv = 0; ChainOrder chain = defaultChain(); int chainCode = 0; bool chainDirty = true;
     std::array<float, NumBlocks> blockLevel {}; float meterC = 0.999f;

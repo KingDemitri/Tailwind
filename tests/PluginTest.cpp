@@ -334,6 +334,41 @@ int main(int argc, char** argv)
         }
     }
 
+    // 21) macros, resample, render-to-WAV, preset browser
+    {
+        tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+        e.p.subLevel = 0; e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.sustain = 1; e.p.punchSemis = 0;
+        e.p.macroSlots[0][0] = { tf::MD_Pitch, 1.0f }; e.p.macro[0] = 1.0f; e.p.toneLevel = 0; e.p.subLevel = 1;
+        e.noteOn(36, 1); std::vector<float> L(24000), R(24000); e.process(L.data(), R.data(), 24000);
+        int zc = 0; for (size_t i = 4801; i < L.size(); ++i) if (L[i - 1] < 0 && L[i] >= 0) ++zc;
+        const double hz = zc / ((L.size() - 4801) / 48000.0);
+        std::printf("macro 1 -> pitch +100%%: sub at %.1f Hz (C3 130.8)\n", hz);
+        CHECK(std::abs(hz - 130.8) < 4, "macro did not move its target");
+
+        TailformProcessor rp; rp.prepareToPlay(48000, 256);
+        rp.loadFactoryPreset(3);
+        const auto msg = rp.resampleToWavetable();
+        std::printf("resample: %s\n", msg.toRawUTF8());
+        CHECK(rp.customTableForUI() != nullptr && (int)rp.apvts.getRawParameterValue(ids::table)->load() == tf::Engine::customTableIndex(), "resample did not make a custom table");
+        CHECK(rp.undo() && (int)rp.apvts.getRawParameterValue(ids::table)->load() != tf::Engine::customTableIndex(), "undo did not take the resample back");
+        const auto wavF = rp.renderNoteToWav(36, 1.0);
+        CHECK(wavF.existsAsFile() && wavF.getSize() > 48000 * 2 * 3, "render to WAV failed");
+        wavF.deleteFile();
+
+        PresetBrowser br(rp);
+        br.setSize(1200, 400);
+        const int all = (int)br.shown().size();
+        CHECK(all >= (int)rp.factory().size(), "browser does not list every preset");
+        for (auto* c : br.getChildren()) if (auto* te = dynamic_cast<TextEditor*>(c)) te->setText("neuro", true);
+        br.refresh(); // the editor reports text changes asynchronously
+        bool allMatch = !br.shown().empty();
+        for (auto& it : br.shown()) allMatch &= (it.name + it.category).toLowerCase().contains("neuro");
+        std::printf("browser: %d presets, %d match \"neuro\"\n", all, (int)br.shown().size());
+        CHECK(allMatch, "browser search does not filter");
+        br.loadRow(0);
+        CHECK(rp.presetName == br.shown()[0].name, "browser click did not load the preset");
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;
@@ -461,6 +496,18 @@ int main(int argc, char** argv)
             PNGImageFormat().writeImageToStream(pimg, pos);
         }
         if (!pages.empty()) { pages[0]->triggerClick(); MessageManager::getInstance()->runDispatchLoopUntil(30); }
+        { // the preset browser, open
+            std::function<void(Component*)> findName; TextButton* nameButton = nullptr;
+            findName = [&](Component* c) { if (auto* b = dynamic_cast<TextButton*>(c); b != nullptr && b->getButtonText().contains("/")) nameButton = b; for (auto* ch : c->getChildren()) findName(ch); };
+            findName(ed.get());
+            if (nameButton != nullptr) {
+                nameButton->triggerClick(); MessageManager::getInstance()->runDispatchLoopUntil(50);
+                auto bimg = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+                FileOutputStream bos(outDir.getChildFile("ui_browser.png")); bos.setPosition(0); bos.truncate();
+                PNGImageFormat().writeImageToStream(bimg, bos);
+                nameButton->triggerClick(); MessageManager::getInstance()->runDispatchLoopUntil(30);
+            }
+        }
         ed->setSize(TailformEditor::W * 7 / 10, TailformEditor::H * 7 / 10);
         auto small = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
         FileOutputStream os2(outDir.getChildFile("ui_small.png")); os2.setPosition(0); os2.truncate();
