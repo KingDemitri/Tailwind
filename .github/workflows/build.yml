@@ -40,6 +40,30 @@ jobs:
           name: test-output
           path: testout
 
+  asan-linux:
+    # pluginval against an AddressSanitizer build: catches heap corruption where it happens, not at exit
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxext-dev libxrender-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev xvfb openbox unzip
+      - name: Configure (ASan)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
+      - name: Build VST3
+        run: cmake --build build --target Tailform_VST3 -j4
+      - name: "pluginval under ASan (several seeds, twice each)"
+        run: |
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+          unzip -o -q pv.zip && chmod +x pluginval
+          export ASAN_OPTIONS=detect_leaks=0:abort_on_error=1
+          for seed in 1 42 9001 1 42 9001; do
+            echo "=== seed $seed"
+            xvfb-run -a sh -c "openbox & sleep 1; LD_PRELOAD=$(gcc -print-file-name=libasan.so) ./pluginval --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 1800000 --validate build/Tailform_artefacts/RelWithDebInfo/VST3/Tailform.vst3" 2>&1 | tail -150 || exit 1
+          done
+
   windows:
     runs-on: windows-latest
     steps:
