@@ -141,6 +141,8 @@ private:
     std::vector<Snapshot> history; int historyPos = -1;
     // hosts (and pluginval) may save / restore state from a non-message thread while the undo timer reads it
     juce::CriticalSection stateLock;
+    std::atomic<bool> shuttingDown { false };
+    std::atomic<int> timerBusy { 0 };
     uint64_t baselineHash = 0, pendingHash = 0; int pendingTicks = 0, tickCount = 0;
     bool userTouched = false;
     std::atomic<bool> historyResetPending { true };

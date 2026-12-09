@@ -16,7 +16,12 @@ TailformProcessor::TailformProcessor()
 
 TailformProcessor::~TailformProcessor()
 {
+    // hosts (pluginval) may delete us from another thread while the timer callback is mid-way on the message thread:
+    // stop new callbacks, then wait for one in flight to finish before any member goes away
+    shuttingDown = true;
     stopTimer();
+    while (timerBusy.load() > 0) juce::Thread::sleep(1);
+    const juce::ScopedLock sl(stateLock);
 }
 
 void TailformProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -592,6 +597,9 @@ uint64_t TailformProcessor::sceneHash() const
 
 void TailformProcessor::timerCallback()
 {
+    ++timerBusy;
+    struct Done { std::atomic<int>& b; ~Done() { --b; } } done { timerBusy };
+    if (shuttingDown) return;
     const juce::ScopedTryLock tl(stateLock);
     if (!tl.isLocked()) return; // the host is saving or loading right now: try again next tick
     // ---- undo history: a change becomes a step once it has settled and no mouse button is held
