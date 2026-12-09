@@ -1615,19 +1615,36 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     // ---- FX page
     // ---- LAYERS page
     hitSlot = std::make_unique<SampleSlot>(proc, SampleSlot::TransientSample);
-    auto* lnoise = mkPanel("NOISE (IN THE BODY)", PageLayers, 0);
+    auto* lnoise = mkPanel("NOISE (IN THE BODY)", PageLayers, 1);
     lnoise->add(choice("noiseColor", "Colour"), 104);
     lnoise->add(knob("noiseLevel", "Level"), K);
     lnoise->add(knob("noiseMorph", "Follow Morph"), K);
     lnoise->add(knob("noiseBurst", "Burst"), K);
     lnoise->add(knob("noiseBurstTime", "Burst Time"), K);
-    auto* ltr = mkPanel("TRANSIENT", PageLayers, 0);
+    auto* ltr = mkPanel("TRANSIENT", PageLayers, 1);
     ltr->addColumn({ &toggle("transOn", "ON"), &toggle("transRoute", "THROUGH FX") }, 110);
     ltr->add(choice("transType", "Hit"), 112);
     ltr->add(*hitSlot, 104);
     ltr->add(knob("transLevel", "Level"), K);
     ltr->add(knob("transPitch", "Pitch", true), K);
     ltr->add(knob("transLength", "Length"), K);
+
+    auto* lwarp = mkPanel("WARP (RESHAPES ANY TABLE)", PageLayers, 1);
+    lwarp->add(choice("warpAMode", "Osc A"), 96);
+    lwarp->add(knob("warpA", "Amount A"), K);
+    lwarp->add(choice("warpBMode", "Osc B"), 96);
+    lwarp->add(knob("warpB", "Amount B"), K);
+    auto* losc = mkPanel("OSCILLATOR B", PageLayers, 0);
+    losc->addColumn({ &toggle("oscBOn", "ON"), &toggle("oscBFollow", "FOLLOW MORPH") }, 120);
+    losc->add(choice("oscBTable", "Wavetable"), 124);
+    losc->add(knob("oscBLevel", "Level"), K);
+    losc->add(knob("oscBMorph", "Morph"), K);
+    losc->add(knob("oscBSemi", "Semi", true), K);
+    losc->add(knob("oscBFine", "Fine", true), K);
+    losc->add(knob("oscBUnison", "Unison"), K);
+    losc->add(knob("oscBDetune", "Detune"), K);
+    losc->add(choice("oscBMode", "With A"), 120);
+    losc->add(knob("oscBMod", "Mod Depth"), K);
 
     // ---- PLAY page
     auto* pacid = mkPanel("QUICK FILTER + ACCENT", PagePlay, 0);
@@ -1721,7 +1738,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     flowStrip.onJump = [this](int b) { jumpTo(b); };
 
     // page tabs
-    const char* pageNames[] = { "MAIN", "TEXTURE", "LAYERS", "DRIVE", "FX", "PLAY" };
+    const char* pageNames[] = { "MAIN", "OSC B", "TEXTURE", "DRIVE", "FX", "PLAY" };
     int tabX = 176;
     for (int i = 0; i < NumPages; ++i) {
         pageBtn[i].setButtonText(pageNames[i]);

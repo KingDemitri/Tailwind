@@ -64,18 +64,49 @@ struct Crossover
 
 enum class FilterMode { Off = 0, Peak, Comb, PeakComb, LowPass12, LowPass24, HighPass, BandPass, Notch, Acid };
 enum class NoiseColor { White = 0, Pink, Crackle, Metallic };
+enum class OscBMode { Mix = 0, FM, Ring, Sync };
+enum class WarpMode { Off = 0, BendPlus, BendMinus, PWM, Sync };
+
+// phase warping (like Serum's warp modes): reshapes how a cycle is read, so any table gets new shapes.
+// Also returns how much the warp brightens the wave, so the right band-limited copy is used.
+inline double warpPhase(double ph, int mode, float amt, float& brighten)
+{
+    brighten = 1.0f;
+    if (mode == 0 || amt <= 0.0005f) return ph;
+    switch ((WarpMode)mode) {
+        case WarpMode::BendPlus: case WarpMode::BendMinus: { // squeeze toward (+) or away from (-) the middle of the cycle
+            const double k = mode == (int)WarpMode::BendPlus ? 1.0 + 4.0 * amt : 1.0 / (1.0 + 4.0 * amt);
+            brighten = (float)std::max(k, 1.0 / k);
+            return ph < 0.5 ? 0.5 * std::pow(2.0 * ph, k) : 1.0 - 0.5 * std::pow(2.0 - 2.0 * ph, k);
+        }
+        case WarpMode::PWM: { // the first half of the wave squeezed into a narrower slice: pulse-width on any table
+            const double w = 0.5 - 0.47 * amt;
+            brighten = (float)(0.5 / w);
+            return ph < w ? ph * 0.5 / w : 0.5 + (ph - w) * 0.5 / (1.0 - w);
+        }
+        case WarpMode::Sync: { // hard sync to itself: the cycle restarts faster than the pitch
+            const double r = 1.0 + 7.0 * amt;
+            brighten = (float)r;
+            const double x = ph * r; return x - std::floor(x);
+        }
+        case WarpMode::Off: break;
+    }
+    return ph;
+}
 enum class ModWheelDest { Morph = 0, Filter, Grit, PitchDrop, Scene, Off, Macro1, Macro2, Macro3, Macro4 };
 
 // macro destinations: each macro knob moves up to three of these, by a bipolar amount
 enum MacroDest { MD_None = 0, MD_Morph, MD_GritAmount, MD_Bite, MD_GritTone, MD_GritMix, MD_FilterOffset, MD_FilterQ, MD_CombFb,
                  MD_Detune, MD_Width, MD_BodyLevel, MD_TexLevel, MD_TexShift, MD_Scene, MD_Grit2Drive, MD_AmpGain, MD_NoiseLevel,
                  MD_PhaserMix, MD_ChorusMix, MD_DelayMix, MD_SpaceMix, MD_SubLevel, MD_Pitch, MD_MotionSpeed, MD_Accent, MD_QuickCutoff,
+                 MD_OscBLevel, MD_OscBMorph, MD_OscBMod, MD_WarpA, MD_WarpB,
                  MD_Count };
 inline const char* macroDestName(int d)
 {
     static const char* n[MD_Count] = { "-", "Morph", "Grit Amount", "Bite", "Grit Tone", "Grit Mix", "Filter Offset", "Filter Q", "Comb FB",
         "Detune", "Width", "Body Level", "Texture Level", "Texture Shift", "Scene", "Grit 2 Drive", "Amp Gain", "Noise Level",
-        "Phaser Mix", "Chorus Mix", "Delay Mix", "Space Mix", "Sub Level", "Pitch", "Motion Speed", "Accent", "Quick Cutoff" };
+        "Phaser Mix", "Chorus Mix", "Delay Mix", "Space Mix", "Sub Level", "Pitch", "Motion Speed", "Accent", "Quick Cutoff",
+        "Osc B Level", "Osc B Morph", "Osc B Mod", "Warp A", "Warp B" };
     return n[std::clamp(d, 0, MD_Count - 1)];
 }
 constexpr int NumMacros = 4, MacroSlots = 3;
@@ -94,6 +125,7 @@ enum SceneField {
     SF_TexLevel, SF_TexSemi, SF_TexMorph, SF_TexShift, SF_TexRing, SF_TexRingRatio, SF_TexResoMix, SF_TexResoDecay,
     SF_TexFold, SF_TexCrush, SF_TexChop, SF_TexFxSend,
     SF_Chain, SF_GritType, SF_GritTone, SF_GritMix, SF_Grit2Drive,
+    SF_OscBTable, SF_OscBLevel, SF_OscBMorph, SF_OscBMod, SF_WarpA, SF_WarpB,
     SF_Count
 };
 enum class Interp { Linear, Log, Nearest };
@@ -110,6 +142,8 @@ inline const SceneFieldInfo& sceneFieldInfo(int f)
         { "texFold", Interp::Linear }, { "texCrush", Interp::Linear }, { "texChop", Interp::Linear }, { "texFxSend", Interp::Linear },
         { "chain", Interp::Nearest }, { "gritType", Interp::Nearest }, { "gritTone", Interp::Linear }, { "gritMix", Interp::Linear },
         { "grit2Drive", Interp::Linear },
+        { "oscBTable", Interp::Nearest }, { "oscBLevel", Interp::Linear }, { "oscBMorph", Interp::Linear }, { "oscBMod", Interp::Linear },
+        { "warpA", Interp::Linear }, { "warpB", Interp::Linear },
     };
     return info[f];
 }
@@ -161,6 +195,12 @@ struct Params
     GritType gritType = GritType::Classic; float gritTone = 0.5f, gritMix = 1.0f;
     GritType grit2Type = GritType::OdLed; float grit2Drive = 0.5f, grit2Tone = 0.5f, grit2Mix = 1.0f;
     bool hq = false;                               // 4x oversampled grit + amp
+
+    // second oscillator (its table / level / morph / mod depth are scene fields, like the body's)
+    bool  oscBOn = false; int oscBTable = 6; float oscBLevel = 0.5f, oscBMorph = 0.5f, oscBFollow = 0.0f;
+    float oscBSemi = 0.0f, oscBFine = 0.0f; int oscBUnison = 1; float oscBDetune = 10.0f;
+    OscBMode oscBMode = OscBMode::Mix; float oscBMod = 0.3f;
+    int warpAMode = 0, warpBMode = 0; float warpA = 0.0f, warpB = 0.0f;
     AmpParams amp;
 
     // motion filter
@@ -253,6 +293,8 @@ inline ScenePatch patchFromParams(const Params& p)
     s[SF_TexFold] = t.fold; s[SF_TexCrush] = t.crush; s[SF_TexChop] = t.chop; s[SF_TexFxSend] = t.fxSend;
     s[SF_Chain] = (float)encodeChain(p.chain);
     s[SF_GritType] = (float)(int)p.gritType; s[SF_GritTone] = p.gritTone; s[SF_GritMix] = p.gritMix; s[SF_Grit2Drive] = p.grit2Drive;
+    s[SF_OscBTable] = (float)p.oscBTable; s[SF_OscBLevel] = p.oscBLevel; s[SF_OscBMorph] = p.oscBMorph; s[SF_OscBMod] = p.oscBMod;
+    s[SF_WarpA] = p.warpA; s[SF_WarpB] = p.warpB;
     return s;
 }
 
@@ -273,6 +315,8 @@ inline void applyPatch(const ScenePatch& s, Params& p)
     p.chain = decodeChain((int)std::lround(s[SF_Chain]));
     p.gritType = (GritType)std::clamp((int)std::lround(s[SF_GritType]), 0, NumGritTypes - 1);
     p.gritTone = s[SF_GritTone]; p.gritMix = s[SF_GritMix]; p.grit2Drive = s[SF_Grit2Drive];
+    p.oscBTable = (int)std::lround(s[SF_OscBTable]); p.oscBLevel = s[SF_OscBLevel]; p.oscBMorph = s[SF_OscBMorph]; p.oscBMod = s[SF_OscBMod];
+    p.warpA = s[SF_WarpA]; p.warpB = s[SF_WarpB];
 }
 
 class Engine
@@ -461,7 +505,39 @@ public:
                 const float morph = std::clamp(morphLane + sp[SF_MorphOffset] + wheelMorph, 0.0f, 1.0f);
                 lastMorph = morph;
                 const float detune = sp[SF_Detune], width = sp[SF_Width];
-                const float mip = WaveTable::mipFor(f0 * std::exp2(detune / 1200.0f), sr);
+                float warpBright = 1.0f;
+                const bool warpOnA = p.warpAMode != 0 && sp[SF_WarpA] > 0.0005f;
+                if (warpOnA) warpPhase(0.25, p.warpAMode, sp[SF_WarpA], warpBright);
+                // ---- oscillator B first: it can be heard, and it can modulate A (FM / ring / sync)
+                float bCentre = 0.0f, bL = 0.0f, bR = 0.0f; bool bWrapped = false;
+                if (p.oscBOn) {
+                    const float fB = f0 * std::exp2((p.oscBSemi + 0.01f * p.oscBFine) / 12.0f);
+                    const float morphB = std::clamp(sp[SF_OscBMorph] + p.oscBFollow * morphLane, 0.0f, 1.0f);
+                    const WaveTable& tB = tableFor((int)std::lround(sp[SF_OscBTable]));
+                    const int UB = std::clamp(p.oscBUnison, 1, 7);
+                    float brB = 1.0f; const bool warpOnB = p.warpBMode != 0 && sp[SF_WarpB] > 0.0005f;
+                    if (warpOnB) warpPhase(0.25, p.warpBMode, sp[SF_WarpB], brB);
+                    const float mipB = WaveTable::mipFor(fB * brB * std::exp2(p.oscBDetune / 1200.0f), sr);
+                    for (int u = 0; u < UB; ++u) {
+                        const float pos = UB > 1 ? (2.0f * (float)u / (float)(UB - 1) - 1.0f) : 0.0f;
+                        double& ph = uPhaseB[(size_t)u];
+                        const double prev = ph;
+                        ph += fB * std::exp2(pos * p.oscBDetune / 1200.0f) * inv; ph -= std::floor(ph);
+                        float dummy; const double rp = warpOnB ? warpPhase(ph, p.warpBMode, sp[SF_WarpB], dummy) : ph;
+                        const float v = tB.read(rp, morphB, mipB);
+                        if (u == UB / 2) { bCentre = v; bWrapped = ph < prev; }
+                        const float pan = pos * width;
+                        bL += v * std::sqrt(0.5f * (1 - pan)); bR += v * std::sqrt(0.5f * (1 + pan));
+                    }
+                    const float nB = 1.0f / std::sqrt((float)UB); bL *= nB; bR *= nB;
+                }
+                const auto modeB = p.oscBOn ? p.oscBMode : OscBMode::Mix;
+                const float modDepth = sp[SF_OscBMod];
+                if (modeB == OscBMode::Sync && bWrapped)  // A restarts with B's cycle
+                    for (int u = 0; u < curUnison; ++u) uPhase[(size_t)u] = 0.0;
+                const float fA = modeB == OscBMode::Sync ? f0 * std::exp2(2.0f * modDepth) : f0; // synced A rises up to 2 octaves
+                const float fmIndex = modeB == OscBMode::FM ? 1.5f * modDepth : 0.0f;
+                const float mip = WaveTable::mipFor(fA * warpBright * std::exp2(detune / 1200.0f) * (1.0f + 4.0f * fmIndex), sr);
                 const bool twoTables = tableA != tableB && sw > 0.001f && sw < 0.999f;
                 const WaveTable& tA = sw >= 0.999f ? *tableB : *tableA;
                 const int U = curUnison;
@@ -469,15 +545,23 @@ public:
                     const float pos = U > 1 ? (2.0f * (float)u / (float)(U - 1) - 1.0f) : 0.0f;
                     const float ratio = std::exp2(pos * detune / 1200.0f);
                     double& ph = uPhase[(size_t)u];
-                    ph += f0 * ratio * inv; ph -= std::floor(ph);
-                    float v = tA.read(ph, morph, mip);
-                    if (twoTables) v += (tableB->read(ph, morph, mip) - v) * sw;
+                    ph += fA * ratio * inv; ph -= std::floor(ph);
+                    double rp = ph;
+                    if (fmIndex > 0.0f) { rp += (double)(fmIndex * bCentre); rp -= std::floor(rp); }
+                    if (warpOnA) { float dummy; rp = warpPhase(rp, p.warpAMode, sp[SF_WarpA], dummy); }
+                    float v = tA.read(rp, morph, mip);
+                    if (twoTables) v += (tableB->read(rp, morph, mip) - v) * sw;
                     const float pan = pos * width;
                     tl += v * std::sqrt(0.5f * (1 - pan));
                     tr += v * std::sqrt(0.5f * (1 + pan));
                 }
                 const float uNorm = 1.0f / std::sqrt((float)U);
                 tl *= uNorm; tr *= uNorm;
+                if (p.oscBOn) {
+                    if (modeB == OscBMode::Ring) { const float rm = 1.0f - modDepth + modDepth * 1.6f * bCentre; tl *= rm; tr *= rm; }
+                    const float lvB = sp[SF_OscBLevel];
+                    tl += lvB * bL; tr += lvB * bR;
+                }
 
                 // ---- noise inside the body (bursts at the note start, level can follow the MORPH curve)
                 if (p.noiseLevel > 0.0f || p.noiseBurst > 0.0f) {
@@ -686,6 +770,8 @@ private:
         add(SF_TexLevel, 0.5f * macroOff[MD_TexLevel], 0.0f, 1.0f);
         add(SF_TexShift, 500.0f * macroOff[MD_TexShift], -1000.0f, 1000.0f);
         add(SF_Grit2Drive, 1.5f * macroOff[MD_Grit2Drive], 0.0f, 1.5f);
+        add(SF_OscBLevel, macroOff[MD_OscBLevel], 0.0f, 1.0f); add(SF_OscBMorph, macroOff[MD_OscBMorph], 0.0f, 1.0f);
+        add(SF_OscBMod, macroOff[MD_OscBMod], 0.0f, 1.0f); add(SF_WarpA, macroOff[MD_WarpA], 0.0f, 1.0f); add(SF_WarpB, macroOff[MD_WarpB], 0.0f, 1.0f);
     }
 
     // acid: a four-pole ladder that saturates inside its feedback loop. Resonance thins the bass and squelches;
@@ -767,6 +853,8 @@ private:
         for (int u = 0; u < 7; ++u) {
             uPhase[(size_t)u] = (curUnison % 2 == 1 && u == curUnison / 2) ? 0.0 : std::fmod(0.618034 * (u + 1), 1.0);
             if (p.analogDrift > 0.0f) { uPhase[(size_t)u] += 0.5 * p.analogDrift * (double)randBipolar(); uPhase[(size_t)u] -= std::floor(uPhase[(size_t)u]); }
+            const int UB = std::clamp(p.oscBUnison, 1, 7);
+            uPhaseB[(size_t)u] = (UB % 2 == 1 && u == UB / 2) ? 0.0 : std::fmod(0.381966 * (u + 1), 1.0);
         }
     }
 
@@ -836,7 +924,7 @@ private:
     bool active = false; Stage stage = Stage::Release;
     float env = 0, vel = 1, t = 0, tPunch = 0, cur = 36, target = 36, bend = 0, modWheel = 0;
     double bpm = 120.0, blockPpq = 0.0, freeT = 0.0; bool hostPlaying = false; int64_t transportSamples = 0;
-    double subPhase = 0; std::array<double, 7> uPhase {};
+    double subPhase = 0; std::array<double, 7> uPhase {}, uPhaseB {};
     std::array<SVF, 2> hpf, pk, pk2; std::array<Comb, 2> comb; GritUnit gritUnitA, gritUnitB;
 public:
     std::unique_ptr<AmpUnit> ampUnit { std::make_unique<AmpUnit>() }; // the plugin hands it custom cabinet IRs

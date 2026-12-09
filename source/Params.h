@@ -36,6 +36,13 @@ struct ExtraParam
     void  (*set)(tf::Params&, float);
 };
 
+inline juce::StringArray tableNames();
+inline void l_int(std::vector<ExtraParam>& v, const char* id, const char* name, int lo, int hi, int def, const char* unit,
+                  float (*g)(const tf::Params&), void (*st)(tf::Params&, float))
+{
+    v.push_back({ ExtraParam::Int, id, name, (float)lo, (float)hi, (float)def, 0, unit, {}, true, g, st });
+}
+
 inline const std::vector<ExtraParam>& extraParams()
 {
     using P = tf::Params;
@@ -123,6 +130,24 @@ inline const std::vector<ExtraParam>& extraParams()
 #undef TF_SLOT
 #undef TF_MACRO
         }
+        // ---- oscillator B + warp
+        bo("oscBOn", "Osc B On", false, [](const P& p) { return p.oscBOn ? 1.0f : 0.0f; }, [](P& p, float x) { p.oscBOn = x > 0.5f; });
+        ch("oscBTable", "Osc B Wavetable", tableNames(), 6, [](const P& p) { return (float)p.oscBTable; }, [](P& p, float x) { p.oscBTable = (int)std::lround(x); });
+        fl("oscBLevel", "Osc B Level", 0, 1, 0.5f, 0, "", [](const P& p) { return p.oscBLevel; }, [](P& p, float x) { p.oscBLevel = x; });
+        fl("oscBMorph", "Osc B Morph", 0, 1, 0.5f, 0, "", [](const P& p) { return p.oscBMorph; }, [](P& p, float x) { p.oscBMorph = x; });
+        bo("oscBFollow", "Osc B Follows Morph", false, [](const P& p) { return p.oscBFollow > 0.5f ? 1.0f : 0.0f; }, [](P& p, float x) { p.oscBFollow = x > 0.5f ? 1.0f : 0.0f; });
+        l_int(v, "oscBSemi", "Osc B Semitones", -24, 24, 0, "st", [](const P& p) { return p.oscBSemi; }, [](P& p, float x) { p.oscBSemi = x; });
+        fl("oscBFine", "Osc B Fine", -50, 50, 0, 0, "ct", [](const P& p) { return p.oscBFine; }, [](P& p, float x) { p.oscBFine = x; });
+        l_int(v, "oscBUnison", "Osc B Unison", 1, 7, 1, "", [](const P& p) { return (float)p.oscBUnison; }, [](P& p, float x) { p.oscBUnison = (int)std::lround(x); });
+        fl("oscBDetune", "Osc B Detune", 0, 60, 10, 0, "ct", [](const P& p) { return p.oscBDetune; }, [](P& p, float x) { p.oscBDetune = x; });
+        ch("oscBMode", "Osc B Mode", { "Mix", "FM (B into A)", "Ring", "Sync (A to B)" }, 0,
+           [](const P& p) { return (float)(int)p.oscBMode; }, [](P& p, float x) { p.oscBMode = (tf::OscBMode)(int)std::lround(x); });
+        fl("oscBMod", "Osc B Mod Depth", 0, 1, 0.3f, 0, "", [](const P& p) { return p.oscBMod; }, [](P& p, float x) { p.oscBMod = x; });
+        const juce::StringArray warps { "Off", "Bend +", "Bend -", "PWM", "Sync" };
+        ch("warpAMode", "Warp A", warps, 0, [](const P& p) { return (float)p.warpAMode; }, [](P& p, float x) { p.warpAMode = (int)std::lround(x); });
+        fl("warpA", "Warp A Amount", 0, 1, 0, 0, "", [](const P& p) { return p.warpA; }, [](P& p, float x) { p.warpA = x; });
+        ch("warpBMode", "Warp B", warps, 0, [](const P& p) { return (float)p.warpBMode; }, [](P& p, float x) { p.warpBMode = (int)std::lround(x); });
+        fl("warpB", "Warp B Amount", 0, 1, 0, 0, "", [](const P& p) { return p.warpB; }, [](P& p, float x) { p.warpB = x; });
         ch("quality", "Quality", { "Normal", "HQ (4x)" }, 0, [](const P& p) { return p.hq ? 1.0f : 0.0f; }, [](P& p, float x) { p.hq = x > 0.5f; });
 
         // processing order (one integer per order) + each block's on/off dot
@@ -453,6 +478,8 @@ inline void writePatchToState(juce::AudioProcessorValueTreeState& s, const tf::S
     set(ids::texFold, t.fold); set(ids::texCrush, t.crush); set(ids::texChop, t.chop); set(ids::texFxSend, t.fxSend);
     set("chainOrder", (float)tf::encodeChain(tmp.chain));
     set("gritType", (float)(int)tmp.gritType); set("gritTone", tmp.gritTone); set("gritMix", tmp.gritMix); set("grit2Drive", tmp.grit2Drive);
+    set("oscBTable", (float)tmp.oscBTable); set("oscBLevel", tmp.oscBLevel); set("oscBMorph", tmp.oscBMorph); set("oscBMod", tmp.oscBMod);
+    set("warpA", tmp.warpA); set("warpB", tmp.warpB);
 }
 
 // the texture parameters (for Randomize / Nudge / Undo)

@@ -359,7 +359,7 @@ private:
     std::vector<std::unique_ptr<Toggle>> toggles;
     std::vector<std::unique_ptr<Panel>> panels;
 public:
-    enum Page { PageMain = 0, PageTexture, PageLayers, PageDrive, PageFx, PagePlay, NumPages };
+    enum Page { PageMain = 0, PageLayers, PageTexture, PageDrive, PageFx, PagePlay, NumPages };
 private:
     std::array<std::array<std::vector<Panel*>, 2>, NumPages> pageRows; // two rows of panels per page
     juce::TextButton pageBtn[NumPages];

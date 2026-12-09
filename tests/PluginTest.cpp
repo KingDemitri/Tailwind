@@ -369,6 +369,46 @@ int main(int argc, char** argv)
         CHECK(rp.presetName == br.shown()[0].name, "browser click did not load the preset");
     }
 
+    // 22) oscillator B (mix / FM / ring / sync), warp, the new tables
+    {
+        auto render = [](std::function<void(tf::Params&)> setup, int note = 45) {
+            tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+            auto& q = e.p; q.subLevel = 0; q.click = 0; q.glue = 0; q.monoBelow = 0; q.punchSemis = 0; q.sustain = 1; q.bite = 0;
+            q.drive = tf::Lane{ { 0, 0.0f } }; q.unison = 1; q.toneLowCut = 20; q.filterMode = tf::FilterMode::Off; q.table = 0; q.morph = tf::Lane{ { 0, 0.0f } };
+            setup(q);
+            e.noteOn(note, 1); std::vector<float> L(48000), R(48000); e.process(L.data(), R.data(), 48000); return L;
+        };
+        auto mag = [](const std::vector<float>& x, double hz) { // level of one frequency (Goertzel-style)
+            std::complex<double> acc = 0; const size_t a = 12000, n = 32768;
+            for (size_t i = 0; i < n; ++i) acc += (double)x[a + i] * (0.5 - 0.5 * std::cos(2 * M_PI * i / (n - 1))) * std::polar(1.0, -2 * M_PI * hz * (double)i / 48000);
+            return 20 * std::log10(std::abs(acc) / (n / 4) + 1e-12);
+        };
+        const double a2 = 110.0, e3 = 110.0 * std::pow(2.0, 7.0 / 12.0);
+        const auto off = render([](tf::Params&) {});
+        const auto mix = render([](tf::Params& q) { q.oscBOn = true; q.oscBSemi = 7; q.oscBLevel = 1; q.oscBTable = 0; q.oscBMorph = 0; });
+        std::printf("osc B +7 st: the fifth (%.0f Hz) is %.1f dB without, %.1f dB with B\n", e3, mag(off, e3), mag(mix, e3));
+        CHECK(mag(mix, e3) > mag(off, e3) + 30, "osc B is not heard at its pitch");
+        const auto fm = render([](tf::Params& q) { q.oscBOn = true; q.oscBLevel = 0; q.oscBMode = tf::OscBMode::FM; q.oscBMod = 0.6f; q.oscBTable = 0; q.oscBMorph = 0; });
+        std::printf("FM B into A: 2nd harmonic %.1f dB -> %.1f dB\n", mag(off, 2 * a2), mag(fm, 2 * a2));
+        CHECK(mag(fm, 2 * a2) > mag(off, 2 * a2) + 30, "FM does not add sidebands");
+        const auto ring = render([](tf::Params& q) { q.oscBOn = true; q.oscBLevel = 0; q.oscBSemi = 7; q.oscBMode = tf::OscBMode::Ring; q.oscBMod = 1; q.oscBTable = 0; q.oscBMorph = 0; });
+        std::printf("ring A x B: sum tone %.0f Hz at %.1f dB\n", a2 + e3, mag(ring, a2 + e3));
+        CHECK(mag(ring, a2 + e3) > -40, "ring mod has no sum tone");
+        const auto sync = render([](tf::Params& q) { q.oscBOn = true; q.oscBLevel = 0; q.oscBMode = tf::OscBMode::Sync; q.oscBMod = 0.3f; q.table = 6; q.morph = tf::Lane{ { 0, 1.0f } }; });
+        std::printf("sync: the note's fundamental stays at %.1f dB\n", mag(sync, a2));
+        CHECK(mag(sync, a2) > -40, "synced A lost the B pitch");
+        const auto pwm = render([](tf::Params& q) { q.table = 6; q.morph = tf::Lane{ { 0, 0.0f } }; q.warpAMode = (int)tf::WarpMode::PWM; q.warpA = 0.8f; });
+        std::printf("PWM warp on a sine: 2nd harmonic %.1f dB -> %.1f dB\n", mag(off, 2 * a2), mag(pwm, 2 * a2));
+        CHECK(mag(pwm, 2 * a2) > mag(off, 2 * a2) + 20, "warp does nothing");
+        // the new tables exist and are band-limited: a very high note has nothing between its harmonics
+        const int t303 = (int)tableNames().indexOf("303 Saw");
+        CHECK(t303 > tf::TableBank::CustomIndex, "new tables must come after Custom");
+        const auto hi = render([t303](tf::Params& q) { q.table = t303; q.morph = tf::Lane{ { 0, 0.0f } }; }, 96);
+        const double f0 = 440.0 * std::pow(2.0, 27.0 / 12.0);
+        std::printf("303 Saw at C7: fundamental %.1f dB, between harmonics %.1f dB\n", mag(hi, f0), mag(hi, 1.5 * f0));
+        CHECK(mag(hi, f0) - mag(hi, 1.5 * f0) > 40, "new table aliases");
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;

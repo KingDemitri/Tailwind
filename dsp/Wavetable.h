@@ -187,6 +187,26 @@ inline const std::vector<TableDef>& builtinTables()
             const double p = 2 * M_PI * x; return std::sin(p + 6.0 * m * std::sin(2 * p) + 1.5 * m * std::sin(p)); } },
         { "FM Lately", [](double x, double m) {
             const double p = 2 * M_PI * x; return std::sin(p + 3.5 * m * std::sin(p) + 1.8 * m * m * std::sin(7 * p)); } },
+        // ---- analog-style shapes
+        { "303 Saw", [](double x, double m) { // a capacitor-curved ramp; morph turns it into the 303's rounded, shaped square
+            const double a = 1.4, saw = 1.0 - 2.0 * (1.0 - std::exp(-a * x)) / (1.0 - std::exp(-a));
+            const double sq = std::tanh(5.0 * (saw + 0.12)) / std::tanh(5.0);
+            return saw + (sq - saw) * m; } },
+        { "Analog Saw", nullptr, [](int n, double m) { // morph opens it like a filter: dark and round to bright
+            const double rolloff = 4.0 + 120.0 * m * m;
+            return (1.0 / n) * std::exp(-(double)n / rolloff) * (n % 2 == 0 ? 0.92 : 1.0); } },
+        { "Juno Pulse", [](double x, double m) { // pulse with drooping (high-passed) flats; morph narrows it
+            const double w = 0.5 - 0.4 * m;
+            const double seg = x < w ? x / w : (x - w) / (1.0 - w);
+            return (x < w ? 1.0 : -1.0) * (0.55 + 0.45 * std::exp(-2.5 * seg)); } },
+        { "Vowel Sweep", nullptr, [](int n, double m) { // U - O - A - E - I as you sweep (formants at a 110 Hz note)
+            static const double F1[5] = { 3.0, 4.1, 7.3, 3.6, 2.5 }, F2[5] = { 6.4, 7.3, 10.5, 15.5, 19.1 };
+            const double pos = m * 4.0; const int i = std::min((int)pos, 3); const double f = pos - i;
+            const double f1 = F1[i] + (F1[i + 1] - F1[i]) * f, f2 = F2[i] + (F2[i + 1] - F2[i]) * f;
+            if (n > 60) return 0.0;
+            return 0.25 / n + std::exp(-0.5 * std::pow((n - f1) / 1.1, 2)) + 0.6 * std::exp(-0.5 * std::pow((n - f2) / 1.8, 2)); } },
+        { "Odd to Even", nullptr, [](int n, double m) { // hollow (odd harmonics, square-like) to full (saw)
+            return n > 200 ? 0.0 : (n % 2 == 1 ? 1.0 : m) / n; } },
     };
     return defs;
 }

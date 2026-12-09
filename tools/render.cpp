@@ -27,7 +27,17 @@ static void writeWav(const std::string& path, const std::vector<float>& L, const
     std::fclose(f);
 }
 
+static std::vector<Note> patternRaw(const std::string& cat, const std::string& name);
+
+// lines that live higher than an 808 (acid, psy, 80s, hyperpop) are written an octave up from the 808 register
 static std::vector<Note> pattern(const std::string& cat, const std::string& name)
+{
+    auto s = patternRaw(cat, name);
+    if (cat == "ACID" || cat == "PSY" || cat == "80s" || cat == "HYPERPOP") for (auto& n : s) n.note += 12;
+    return s;
+}
+
+static std::vector<Note> patternRaw(const std::string& cat, const std::string& name)
 {
     if (name == "Tube Roller") {
         std::vector<Note> s; int pat[] = { 26, 26, 38, 26, 29, 26, 24, 26 };
