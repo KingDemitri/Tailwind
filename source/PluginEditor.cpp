@@ -228,18 +228,7 @@ LaneEditor::LaneEditor(TailformProcessor& p) : proc(p)
 
     clearBtn.setButtonText("SHAPE");
     clearBtn.setTooltip("Start from a ready-made shape");
-    clearBtn.onClick = [this] {
-        PopupMenu m;
-        m.addItem(1, "Flat");
-        m.addItem(2, "Rise");
-        m.addItem(3, "Fall");
-        m.addItem(4, "Reverse swell (slow, then rushing in)");
-        m.addItem(5, "Decay (fast, then slow)");
-        m.addItem(6, lane().sync ? "Gate 1/16 (looped)" : "Gate 60 ms (looped)");
-        m.addItem(7, lane().sync ? "Wobble 1/8 (looped)" : "Wobble 8 Hz (looped)");
-        m.showMenuAsync(PopupMenu::Options().withTargetComponent(&clearBtn),
-                        [safe = Component::SafePointer<LaneEditor>(this)](int r) { if (safe != nullptr && r > 0) safe->applyShape(r); });
-    };
+    clearBtn.onClick = [this] { showShapeMenu(); };
     addAndMakeVisible(clearBtn);
 
     viewBox.onChange = [this] {
@@ -290,6 +279,20 @@ void LaneEditor::refreshViewBox()
     repaint();
 }
 void LaneEditor::commit() { proc.setLanes(lanes); repaint(); }
+
+void LaneEditor::showShapeMenu() // a member function: MSVC mis-reads `this` in a lambda nested inside another lambda
+{
+    PopupMenu m;
+    m.addItem(1, "Flat");
+    m.addItem(2, "Rise");
+    m.addItem(3, "Fall");
+    m.addItem(4, "Reverse swell (slow, then rushing in)");
+    m.addItem(5, "Decay (fast, then slow)");
+    m.addItem(6, lane().sync ? "Gate 1/16 (looped)" : "Gate 60 ms (looped)");
+    m.addItem(7, lane().sync ? "Wobble 1/8 (looped)" : "Wobble 8 Hz (looped)");
+    m.showMenuAsync(PopupMenu::Options().withTargetComponent(&clearBtn),
+                    [safe = Component::SafePointer<LaneEditor>(this)](int r) { if (safe != nullptr && r > 0) safe->applyShape(r); });
+}
 
 void LaneEditor::applyShape(int shape)
 {
@@ -804,7 +807,7 @@ void WaveView::paintWave(Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat().reduced(0.5f);
 
-    const bool isCustom = shownTable >= tf::Engine::customTableIndex();
+    const bool isCustom = tf::TableBank::isCustom(shownTable);
     const tf::WaveTable* custom = proc.customTableForUI();
     if (dragOver) {
         g.setColour(pal::accent.withAlpha(0.12f)); g.fillRoundedRectangle(bounds.reduced(3), 7.0f);
@@ -815,7 +818,7 @@ void WaveView::paintWave(Graphics& g)
         g.drawFittedText("Drop a wavetable, single cycle\nor any sample here\n(or press IMPORT)", area.toNearestInt(), Justification::centred, 3);
         return;
     }
-    const auto& table = isCustom ? *custom : tf::TableBank::get().table(shownTable);
+    const auto& table = isCustom ? *custom : tf::TableBank::get().forMenu(shownTable);
     const int frames = 14, pts = 220;
     const float depthX = area.getWidth() * 0.22f, depthY = area.getHeight() * 0.32f;
     const float w = area.getWidth() - depthX, h = area.getHeight() - depthY;

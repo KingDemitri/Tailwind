@@ -298,7 +298,7 @@ public:
 
     // custom (imported) wavetable, swapped in by the message thread; owner keeps it alive
     std::atomic<const WaveTable*> customTable { nullptr };
-    static int customTableIndex() { return TableBank::get().size(); }
+    static int customTableIndex() { return TableBank::CustomIndex; }
 
     void prepare(float sampleRate)
     {
@@ -754,11 +754,11 @@ private:
     const WaveTable& tableFor(int index) const
     {
         const auto& bank = TableBank::get();
-        if (index >= bank.size()) {
+        if (TableBank::isCustom(index)) {
             const WaveTable* c = customTable.load(std::memory_order_acquire);
             return c != nullptr ? *c : bank.table(0);
         }
-        return bank.table(index);
+        return bank.forMenu(index);
     }
 
     // centre unison voice starts in phase with the sub; the others are spread so they don't stack

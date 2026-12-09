@@ -179,6 +179,14 @@ inline const std::vector<TableDef>& builtinTables()
             return std::sin(p + m * 6 * std::sin(3 * p) + m * m * 3 * std::sin(7 * p)); } },
         { "Square PWM", [](double x, double m) {  // pulse width narrows with morph
             const double w = 0.5 - 0.45 * m; return x < w ? 1.0 : -1.0; } },
+        // ---- FM basses (after "Custom" in the menu, so older projects keep their table numbers).
+        //      Morph is the FM index: sweep it down over the note for the classic bright-to-mellow decay.
+        { "FM Bass", [](double x, double m) {
+            const double p = 2 * M_PI * x; return std::sin(p + 5.0 * m * std::sin(p)); } },
+        { "FM Slap", [](double x, double m) {
+            const double p = 2 * M_PI * x; return std::sin(p + 6.0 * m * std::sin(2 * p) + 1.5 * m * std::sin(p)); } },
+        { "FM Lately", [](double x, double m) {
+            const double p = 2 * M_PI * x; return std::sin(p + 3.5 * m * std::sin(p) + 1.8 * m * m * std::sin(7 * p)); } },
     };
     return defs;
 }
@@ -205,6 +213,11 @@ public:
     static const TableBank& get() { static TableBank bank; return bank; }
     const WaveTable& table(int i) const { return *tables[(size_t)std::clamp(i, 0, size() - 1)]; }
     int size() const { return (int)tables.size(); }
+    // menu numbering: the imported table sits at 10 (where it always was); built-ins added later come after it
+    static constexpr int CustomIndex = 10;
+    static bool isCustom(int menuIndex) { return menuIndex == CustomIndex; }
+    const WaveTable& forMenu(int menuIndex) const { return table(menuIndex > CustomIndex ? menuIndex - 1 : menuIndex); }
+    int menuSize() const { return size() + 1; }
 private:
     TableBank()
     {

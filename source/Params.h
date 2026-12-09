@@ -155,7 +155,7 @@ inline juce::StringArray tableNames()
 {
     juce::StringArray s;
     for (auto& d : tf::builtinTables()) s.add(d.name);
-    s.add("Custom (imported)"); // index == tf::Engine::customTableIndex()
+    s.insert(tf::TableBank::CustomIndex, "Custom (imported)"); // index == tf::Engine::customTableIndex()
     return s;
 }
 

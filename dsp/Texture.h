@@ -121,7 +121,7 @@ public:
             case TexSource::Wavetable: {
                 const auto& bank = TableBank::get();
                 const WaveTable* c = customTable.load(std::memory_order_acquire);
-                const WaveTable& wt = tp.table >= bank.size() ? (c != nullptr ? *c : bank.table(0)) : bank.table(tp.table);
+                const WaveTable& wt = TableBank::isCustom(tp.table) ? (c != nullptr ? *c : bank.table(0)) : bank.forMenu(tp.table);
                 l = r = wt.read(phase, std::clamp(morphLane + tp.morph, 0.0f, 1.0f), WaveTable::mipFor(f, sr));
                 break;
             }

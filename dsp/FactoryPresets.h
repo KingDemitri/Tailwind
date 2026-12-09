@@ -416,6 +416,254 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.tex.chop = 0.4f; p.tex.chopRate = 3; p.tex.chopSmooth = 0.6f; p.tex.level = 0.8f; p.tex.fxSend = 0.1f;
       add("TEXTURE", "Rust Engine", p); }
 
+    // ================= update 2: acid, 80s, hyperpop, baile funk, psy, hardstyle, reverse, noise, amp & drive =================
+    auto chainWith = [](std::initializer_list<int> order) { ChainOrder o {}; int i = 0; for (int b : order) o[(size_t)i++] = (uint8_t)b; return o; };
+    const auto gritAfterEnv = chainWith({ BlkFilter, BlkEnv, BlkGritA, BlkGritB, BlkAmp, BlkPhaser, BlkChorus, BlkDelay, BlkSpace }); // pedal-style: distortion after the note's envelope
+    const float SAW = 1.0f; // Reese Saw at full morph = a plain bright saw
+
+    // ---- ACID
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, SAW} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.55f; p.subLevel = 0.5f; p.subOct = -1;
+      p.filterMode = FilterMode::Acid; p.filterQ = 11; p.quickEnv = true; p.qeCutoff = 260; p.qeEnvMod = 0.65f; p.qeDecay = 0.2f; p.keyTrack = 0.5f;
+      p.accent = 0.8f; p.accentThreshold = 0.8f; p.glideTime = 0.06f; p.legato = true; p.drive = Lane{ {0, 0.05f} }; p.bite = 0;
+      p.blockOn[BlkGritB] = true; p.grit2Type = GritType::OdLed; p.grit2Drive = 0.6f; p.grit2Tone = 0.6f; p.chain = gritAfterEnv;
+      p.fx.delayMix = 0.18f; p.fx.delayDiv = 4; p.fx.delayFeedback = 0.35f; p.sustain = 0.0f; p.decay = 0.5f; p.release = 0.05f; p.glue = 0.3f;
+      add("ACID", "Acid Line", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, SAW} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.55f; p.subLevel = 0.4f; p.subOct = -1;
+      p.filterMode = FilterMode::Acid; p.filterQ = 15; p.quickEnv = true; p.qeCutoff = 200; p.qeEnvMod = 0.75f; p.qeDecay = 0.16f; p.acidPing = 0.3f; p.keyTrack = 0.5f;
+      p.accent = 1.0f; p.accentThreshold = 0.75f; p.glideTime = 0.07f; p.drive = Lane{ {0, 0.0f} }; p.bite = 0;
+      p.blockOn[BlkGritB] = true; p.grit2Type = GritType::Muff; p.grit2Drive = 0.55f; p.grit2Tone = 0.45f; p.grit2Mix = 0.8f; p.chain = gritAfterEnv;
+      p.sustain = 0.0f; p.decay = 0.45f; p.release = 0.05f; p.glue = 0.4f;
+      add("ACID", "Acid Squelch", p); }
+    { Params p = base(); p.table = 9; p.morph = Lane{ {0, 0.0f} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.5f; p.subLevel = 0.4f; p.subOct = -1;
+      p.filterMode = FilterMode::Acid; p.filterQ = 10; p.quickEnv = true; p.qeCutoff = 320; p.qeEnvMod = 0.55f; p.qeDecay = 0.22f; p.keyTrack = 0.6f;
+      p.accent = 0.7f; p.glideTime = 0.06f; p.drive = Lane{ {0, 0.1f} }; p.bite = 0; p.sustain = 0.0f; p.decay = 0.5f; p.release = 0.05f;
+      add("ACID", "Acid Square", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, SAW} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.5f; p.subLevel = 0.6f; p.subOct = -1;
+      p.filterMode = FilterMode::Acid; p.filterQ = 12; p.quickEnv = true; p.qeCutoff = 220; p.qeEnvMod = 0.6f; p.qeDecay = 0.3f; p.keyTrack = 0.5f; p.accent = 0.6f;
+      p.fx.delayMix = 0.45f; p.fx.delayDiv = 4; p.fx.delayFeedback = 0.6f; p.fx.delayHighCut = 2500; p.fx.delayLowCut = 250;
+      p.fx.spaceMix = 0.3f; p.fx.spaceDecay = 4; p.fx.spaceDuck = 0.7f; p.splitHz = 110; p.sustain = 0.0f; p.decay = 0.6f; p.release = 0.08f;
+      add("ACID", "Dub Acid", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, SAW} }; p.unison = 1; p.punchSemis = -5; p.punchTime = 0.03f; p.toneLevel = 0.5f; p.subLevel = 0.5f;
+      p.filterMode = FilterMode::Acid; p.filterQ = 18; p.acidPing = 0.6f; p.quickEnv = true; p.qeCutoff = 400; p.qeEnvMod = 0.5f; p.qeDecay = 0.12f; p.keyTrack = 1.0f;
+      p.accent = 0.8f; p.glideTime = 0.05f; p.sustain = 0.0f; p.decay = 0.4f; p.release = 0.05f;
+      add("ACID", "Acid Rubber", p); }
+
+    // ---- 80s
+    { Params p = base(); p.table = 9; p.morph = Lane{ {0, 0.1f}, {0.6f, 0.6f, -1}, {1.2f, 0.1f, 1} }; p.morph.loop = true; // PWM
+      p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.55f; p.subLevel = 0.5f; p.subOct = -1;
+      p.filterMode = FilterMode::LowPass24; p.filterQ = 2; p.filterHz = Lane{ {0, 2500}, {0.25f, 600, -2} };
+      p.fx.chorusMix = 0.7f; p.fx.chorusRate = 0.5f; p.fx.chorusDepth = 0.6f; p.analogDrift = 0.4f; p.sustain = 0.6f; p.decay = 1.0f;
+      add("80s", "Poly Chorus Bass", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, SAW} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.6f; p.subLevel = 0.5f; p.subOct = -1;
+      p.filterMode = FilterMode::LowPass24; p.filterQ = 3; p.quickEnv = true; p.qeCutoff = 250; p.qeEnvMod = 0.55f; p.qeDecay = 0.18f; p.keyTrack = 0.5f;
+      p.glideTime = 0.05f; p.analogDrift = 0.3f; p.analogSat = AnalogSat::Transformer; p.analogAmount = 0.4f; p.sustain = 0.25f; p.decay = 0.5f;
+      add("80s", "Ladder Pluck", p); }
+    { Params p = base(); p.table = 9; p.morph = Lane{ {0, 0.0f} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.45f; p.subLevel = 0.9f; p.subOct = -1;
+      p.filterMode = FilterMode::LowPass12; p.filterQ = 1.5f; p.filterHz = Lane{ {0, 1200}, {0.3f, 350, -1} }; p.sustain = 0.7f; p.decay = 1.5f;
+      add("80s", "Mono Square Sub", p); }
+    { Params p = base(); p.table = 12; p.morph = Lane{ {0, 1.0f}, {0.35f, 0.15f, -3} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.6f; p.subLevel = 0.4f;
+      p.filterMode = FilterMode::Off; p.fx.chorusMix = 0.25f; p.sustain = 0.5f; p.decay = 0.9f; p.velSens = 0.8f;
+      add("80s", "FM Slap", p); }
+    { Params p = base(); p.table = 13; p.morph = Lane{ {0, 0.9f}, {0.5f, 0.2f, -3} }; p.unison = 3; p.detuneCents = 4; p.punchSemis = 0; p.toneLevel = 0.6f; p.subLevel = 0.45f;
+      p.filterMode = FilterMode::Off; p.fx.chorusMix = 0.45f; p.sustain = 0.6f; p.decay = 1.4f;
+      add("80s", "FM Lately", p); }
+    { Params p = base(); p.table = 11; p.morph = Lane{ {0, 0.7f}, {0.25f, 0.25f, -3} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.55f; p.subLevel = 0.6f;
+      p.filterMode = FilterMode::Off; p.legato = false; p.sustain = 0.2f; p.decay = 0.5f; p.release = 0.06f;
+      p.fx.delayMix = 0.15f; p.fx.delayDiv = 4;
+      add("80s", "FM Octave Pluck", p); }
+
+    // ---- HYPERPOP (clean, glossy, exaggerated)
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.15f} }; p.unison = 1; p.toneLevel = 0.5f; p.drive = Lane{ {0, 0.05f} }; p.bite = 0.1f;
+      p.punchSemis = 24; p.punchTime = 0.025f;
+      p.drift = Lane{ {0.0f, 0}, {0.03f, 3.0f}, {0.06f, -2.0f}, {0.09f, 1.0f}, {0.12f, 0.0f} }; // a springy wobble after the hit
+      p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 1200}, {0.2f, 500, -2} }; p.filterQ = 4; p.filterGain = 2;
+      p.glue = 0.25f; p.sustain = 0.8f; p.decay = 1.5f;
+      add("HYPERPOP", "Latex Bounce", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.0f} }; p.unison = 1; p.toneLevel = 0.4f; p.drive = Lane{ {0, 0.0f} }; p.bite = 0;
+      p.punchSemis = 12; p.punchTime = 0.02f;
+      p.filterMode = FilterMode::Acid; p.filterQ = 19; p.acidPing = 1.0f; p.quickEnv = true; p.qeCutoff = 700; p.qeEnvMod = 0.3f; p.qeDecay = 0.08f; p.keyTrack = 1;
+      p.sustain = 0.6f; p.decay = 0.8f;
+      add("HYPERPOP", "Plastic Boing", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.35f} }; p.unison = 1; p.toneLevel = 0.5f; p.punchSemis = 30; p.punchTime = 0.018f;
+      p.drive = Lane{ {0, 0.3f} }; p.gritType = GritType::OdOpAmp; p.click = 0.4f; p.transOn = true; p.transType = 1; p.transLevel = 0.35f;
+      p.sustain = 0.85f; p.decay = 2.5f; p.glue = 0.35f;
+      add("HYPERPOP", "Bubble 808", p); }
+    { Params p = base(); p.table = 7; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 5; p.punchTime = 0.02f;
+      p.morph = Lane{ {0, 0.1f}, {0.06f, 0.9f, -1}, {0.12f, 0.1f, 1} }; p.morph.loop = true; // vowel wobble at ~8 Hz
+      p.filterMode = FilterMode::Off; p.fx.chorusMix = 0.3f; p.sustain = 0.9f;
+      add("HYPERPOP", "Glossy Yoyo", p); }
+    { Params p = base(); p.table = 11; p.morph = Lane{ {0, 0.9f}, {0.15f, 0.1f, -4} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 19; p.punchTime = 0.03f;
+      p.drift = Lane{ {0.0f, 0}, {0.2f, 0}, {0.5f, -12.0f, 3.0f} }; // falls away at the end
+      p.filterMode = FilterMode::Off; p.sustain = 0.7f; p.decay = 1.0f;
+      add("HYPERPOP", "Squeak Drop", p); }
+
+    // ---- BAILE FUNK
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.5f} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 12; p.punchTime = 0.04f;
+      p.drive = Lane{ {0, 0.55f} }; p.bite = 0.5f; p.splitHz = 90; p.glideTime = 0.09f; p.punchOnLegato = true;
+      p.filterMode = FilterMode::Off; p.glue = 0.7f; p.sustain = 0.85f; p.decay = 2.0f;
+      add("BAILE FUNK", "Tamborzao 808", p); }
+    { Params p = base(); p.table = 2; p.morph = Lane{ {0, 0.8f} }; p.unison = 1; p.toneLevel = 0.6f; p.punchSemis = 14; p.punchTime = 0.035f;
+      p.drive = Lane{ {0, 0.8f} }; p.gritType = GritType::Muff; p.gritTone = 0.55f; p.bite = 0.6f; p.splitHz = 85;
+      p.tex.source = TexSource::Noise; p.tex.crush = 0.5f; p.tex.fold = 0.3f; p.tex.level = 0.25f; p.tex.env = TexEnv::Hit; p.tex.decay = 0.15f; p.tex.fxSend = 0.5f;
+      p.glue = 0.85f; p.sustain = 0.9f; p.decay = 2.0f; p.hq = true;
+      add("BAILE FUNK", "Automotivo Blown", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.6f} }; p.unison = 1; p.toneLevel = 0.5f; p.punchSemis = 7; p.punchTime = 0.05f;
+      p.drive = Lane{ {0, 0.45f} }; p.gritType = GritType::OdSilicon; p.splitHz = 95; p.glideTime = 0.25f; p.legato = true; p.punchOnLegato = false;
+      p.filterMode = FilterMode::Off; p.glue = 0.65f; p.sustain = 0.9f; p.decay = 3.0f;
+      add("BAILE FUNK", "Mandelao Slide", p); }
+    { Params p = base(); p.table = 2; p.morph = Lane{ {0, 0.55f} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 10; p.punchTime = 0.03f;
+      p.drive = Lane{ {0, 0.65f} }; p.gritType = GritType::OdLed; p.bite = 0.7f; p.splitHz = 100; p.transOn = true; p.transType = 2; p.transLevel = 0.3f;
+      p.filterMode = FilterMode::Off; p.glue = 0.75f; p.sustain = 0.8f; p.decay = 1.6f;
+      add("BAILE FUNK", "Funk Clip 808", p); }
+
+    // ---- PSY (short, identical plucks between the kicks)
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, SAW} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.6f; p.subLevel = 0.7f; p.subOct = -1;
+      p.filterMode = FilterMode::LowPass24; p.filterQ = 2.5f; p.quickEnv = true; p.qeCutoff = 180; p.qeEnvMod = 0.6f; p.qeDecay = 0.07f; p.keyTrack = 0.7f;
+      p.legato = false; p.sustain = 0.0f; p.decay = 0.18f; p.release = 0.02f; p.click = 0.1f; p.glue = 0.5f;
+      add("PSY", "Psy Roller", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, SAW} }; p.unison = 1; p.punchSemis = 2; p.punchTime = 0.01f; p.toneLevel = 0.6f; p.subLevel = 0.6f; p.subOct = -1;
+      p.filterMode = FilterMode::Acid; p.filterQ = 6; p.quickEnv = true; p.qeCutoff = 220; p.qeEnvMod = 0.55f; p.qeDecay = 0.06f; p.keyTrack = 0.7f;
+      p.accent = 0.6f; p.accentThreshold = 0.85f; p.legato = false; p.sustain = 0.0f; p.decay = 0.16f; p.release = 0.02f; p.glue = 0.55f;
+      add("PSY", "Full-On Gallop", p); }
+    { Params p = base(); p.table = 9; p.morph = Lane{ {0, 0.2f} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.5f; p.subLevel = 0.8f; p.subOct = -1;
+      p.filterMode = FilterMode::LowPass24; p.filterQ = 1.5f; p.quickEnv = true; p.qeCutoff = 150; p.qeEnvMod = 0.45f; p.qeDecay = 0.09f; p.keyTrack = 0.6f;
+      p.ampLane = Lane{ {0, 1.0f}, {0.2f, 1.0f}, {0.25f, 0.0f} }; p.ampLane.sync = true; // exactly a 1/16 long
+      p.legato = false; p.sustain = 0.5f; p.decay = 0.3f; p.release = 0.02f; p.glue = 0.45f;
+      add("PSY", "Prog Psy 16ths", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.25f} }; p.unison = 1; p.punchSemis = 5; p.punchTime = 0.012f; p.toneLevel = 0.5f;
+      p.filterMode = FilterMode::LowPass24; p.filterQ = 1.2f; p.quickEnv = true; p.qeCutoff = 160; p.qeEnvMod = 0.5f; p.qeDecay = 0.05f;
+      p.transOn = true; p.transType = 4; p.transLevel = 0.25f; p.legato = false; p.sustain = 0.0f; p.decay = 0.14f; p.release = 0.015f; p.glue = 0.5f;
+      add("PSY", "Psy Tick Sub", p); }
+
+    // ---- HARDSTYLE / RAWSTYLE (the kick is the bass)
+    { Params p = base(); p.table = 2; p.morph = Lane{ {0, 0.7f} }; p.unison = 1; p.toneLevel = 0.6f; p.punchSemis = 24; p.punchTime = 0.03f;
+      p.drift = Lane{ {0.0f, 0}, {0.15f, 0}, {0.45f, -2.0f, -1} };
+      p.drive = Lane{ {0, 0.9f} }; p.gritType = GritType::Muff; p.gritTone = 0.6f; p.bite = 0.4f;
+      p.blockOn[BlkGritB] = true; p.grit2Type = GritType::OdSilicon; p.grit2Drive = 0.8f; p.grit2Tone = 0.55f;
+      p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 1500}, {0.3f, 700, 1} }; p.filterQ = 2; p.filterGain = 2; p.splitHz = 80;
+      p.transOn = true; p.transType = 5; p.transLevel = 0.5f; p.legato = false; p.hq = true;
+      p.sustain = 0.0f; p.decay = 0.45f; p.release = 0.03f; p.glue = 0.75f; p.fx.eqLowGain = -2; p.fx.eqHighCut = 9000;
+      add("HARDSTYLE", "Raw Kick Tail", p); }
+    { Params p = base(); p.table = 7; p.unison = 3; p.detuneCents = 6; p.toneLevel = 0.6f; p.punchSemis = 20; p.punchTime = 0.035f;
+      p.morph = Lane{ {0, 0.2f}, {0.1f, 0.9f, -1}, {0.3f, 0.3f, 1} };
+      p.drive = Lane{ {0, 0.8f} }; p.gritType = GritType::OdLed; p.splitHz = 90;
+      p.filterMode = FilterMode::BandPass; p.filterHz = Lane{ {0, 900}, {0.12f, 2600, -1}, {0.35f, 1100, 1} }; p.filterQ = 2;
+      p.fx.phaserMode = PhaserMode::FilterCurve; p.fx.phaserMix = 0.7f; p.fx.phaserFeedback = 0.6f;
+      p.transOn = true; p.transType = 5; p.transLevel = 0.45f; p.legato = false; p.sustain = 0.0f; p.decay = 0.5f; p.release = 0.03f; p.glue = 0.7f;
+      add("HARDSTYLE", "Screech Tail", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.5f} }; p.unison = 1; p.toneLevel = 0.6f; p.punchSemis = 0;
+      p.drive = Lane{ {0, 0.6f} }; p.gritType = GritType::OdSilicon; p.splitHz = 90; p.legato = false;
+      p.ampLane = Lane{ {0, 0.0f}, {0.48f, 1.0f, 4.0f}, {0.5f, 0.0f} }; p.ampLane.sync = true; // swells over an 1/8, cut dead
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 300}, {0.48f, 3500, 3.0f} }; p.filterHz.sync = true; p.filterQ = 1.5f;
+      p.sustain = 1.0f; p.release = 0.01f; p.glue = 0.7f;
+      add("HARDSTYLE", "Offbeat Reverse Bass", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.4f} }; p.unison = 3; p.detuneCents = 5; p.toneLevel = 0.55f; p.punchSemis = 22; p.punchTime = 0.03f;
+      p.drive = Lane{ {0, 0.6f} }; p.gritType = GritType::OdOpAmp; p.splitHz = 80; p.legato = false;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 4000}, {0.4f, 900, -1} }; p.filterQ = 1.2f;
+      p.transOn = true; p.transType = 0; p.transLevel = 0.5f; p.fx.spaceMix = 0.15f; p.fx.spaceDecay = 1.5f; p.fx.spaceDuck = 0.8f;
+      p.sustain = 0.0f; p.decay = 0.6f; p.release = 0.04f; p.glue = 0.6f;
+      add("HARDSTYLE", "Euphoric Kick Bass", p); }
+
+    // ---- REVERSE
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.1f}, {0.9f, 0.6f, 3.0f} }; p.unison = 1; p.toneLevel = 0.5f; p.punchSemis = 0;
+      p.drift = Lane{ {0, -5.0f}, {0.9f, 0.0f, 3.0f} }; // the 808's pitch drop, backwards
+      p.ampLane = Lane{ {0, 0.0f}, {0.9f, 1.0f, 4.0f}, {0.905f, 0.0f} };
+      p.drive = Lane{ {0, 0.3f} }; p.filterMode = FilterMode::Off; p.sustain = 1.0f; p.release = 0.02f;
+      add("REVERSE", "Reverse 808", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.45f} }; p.unison = 7; p.detuneCents = 18; p.width = 1; p.toneLevel = 0.55f; p.punchSemis = 0;
+      p.ampLane = Lane{ {0, 0.0f}, {2.0f, 1.0f, 4.0f}, {2.01f, 0.0f} }; p.ampLane.sync = true;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 300}, {2.0f, 2500, 3.0f} }; p.filterHz.sync = true; p.filterQ = 1.2f;
+      p.fx.chorusMix = 0.5f; p.splitHz = 120; p.sustain = 1.0f; p.release = 0.02f;
+      add("REVERSE", "Reverse Reese 1/2", p); }
+    { Params p = base(); p.table = 3; p.morph = Lane{ {0, 0.5f} }; p.unison = 3; p.detuneCents = 8; p.toneLevel = 0.55f; p.punchSemis = 5; p.punchTime = 0.03f;
+      p.ampLane = Lane{ {0, 1.0f}, {0.11f, 1.0f}, {0.125f, 0.0f}, {0.24f, 0.0f}, {0.25f, 1.0f} }; p.ampLane.loop = true; p.ampLane.sync = true; // 1/16 gate
+      p.drive = Lane{ {0, 0.4f} }; p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 800} }; p.filterQ = 3; p.splitHz = 0; p.sustain = 0.9f;
+      add("REVERSE", "Gated Stutter", p); }
+
+    // ---- NOISE
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.2f} }; p.unison = 1; p.toneLevel = 0.15f; p.punchSemis = 5; p.punchTime = 0.03f;
+      p.noiseLevel = 0.6f; p.noiseColor = NoiseColor::White; p.filterMode = FilterMode::Comb; p.combFb = 0.92f; p.keyTrack = 1; p.filterHz = Lane{ {0, 65.4f} };
+      p.drive = Lane{ {0, 0.3f} }; p.sustain = 0.85f; p.decay = 2.5f;
+      add("NOISE", "Pitched Noise", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.4f} }; p.unison = 3; p.detuneCents = 10; p.toneLevel = 0.5f; p.punchSemis = 4; p.punchTime = 0.04f;
+      p.noiseBurst = 0.8f; p.noiseBurstTime = 0.05f; p.noiseColor = NoiseColor::Pink; p.noiseLevel = 0.08f;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 2500}, {0.4f, 700, -1} }; p.filterQ = 2; p.splitHz = 120; p.sustain = 0.8f;
+      add("NOISE", "Breath Bass", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.3f} }; p.unison = 1; p.toneLevel = 0.4f; p.punchSemis = 7; p.punchTime = 0.04f;
+      p.noiseLevel = 0.5f; p.noiseColor = NoiseColor::Metallic; p.noiseMorph = 0.6f; p.morph = Lane{ {0, 0.8f}, {1.0f, 0.2f, -1} };
+      p.drive = Lane{ {0, 0.35f} }; p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 1200} }; p.filterQ = 2; p.splitHz = 130; p.sustain = 0.85f;
+      add("NOISE", "Metal Hiss", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.15f} }; p.unison = 1; p.toneLevel = 0.45f; p.punchSemis = 8; p.punchTime = 0.05f;
+      p.noiseLevel = 0.5f; p.noiseColor = NoiseColor::Crackle; p.analogSat = AnalogSat::Tape; p.analogAmount = 0.6f; p.analogDrift = 0.4f;
+      p.drive = Lane{ {0, 0.2f} }; p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 3500} }; p.filterQ = 0.8f; p.sustain = 0.85f; p.decay = 3;
+      add("NOISE", "Crackle Sub", p); }
+
+    // ---- AMP & DRIVE
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.5f} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 3; p.punchTime = 0.03f;
+      p.blockOn[BlkAmp] = true; p.amp.type = AmpType::RockBass; p.amp.gain = 0.65f; p.amp.mid = 3; p.amp.cab = CabType::Bass8x10;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 2200} }; p.filterQ = 1; p.drive = Lane{ {0, 0.1f} }; p.splitHz = 100; p.sustain = 0.85f;
+      add("AMP & DRIVE", "SVT Grind", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.6f} }; p.unison = 3; p.detuneCents = 6; p.toneLevel = 0.55f; p.punchSemis = 4; p.punchTime = 0.03f;
+      p.blockOn[BlkAmp] = true; p.amp.type = AmpType::BassDrive; p.amp.gain = 0.7f; p.amp.mid = 4; p.amp.treble = 2; p.amp.cab = CabType::Bright2x10;
+      p.filterMode = FilterMode::Off; p.drive = Lane{ {0, 0.1f} }; p.sustain = 0.85f;
+      add("AMP & DRIVE", "DI Growl", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.55f} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 2; p.punchTime = 0.03f;
+      p.drive = Lane{ {0, 0.35f} }; p.gritType = GritType::OdLed; p.gritTone = 0.55f; p.gritMix = 0.85f; p.splitHz = 110; p.chain = gritAfterEnv;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 3000} }; p.filterQ = 1; p.sustain = 0.85f;
+      add("AMP & DRIVE", "Pedal Push", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.5f} }; p.unison = 3; p.detuneCents = 8; p.toneLevel = 0.55f; p.punchSemis = 2; p.punchTime = 0.03f;
+      p.drive = Lane{ {0, 0.7f} }; p.gritType = GritType::Muff; p.gritTone = 0.4f; p.splitHz = 100; p.chain = gritAfterEnv;
+      p.filterMode = FilterMode::Off; p.sustain = 0.9f; p.release = 0.25f; p.fx.spaceMix = 0.15f; p.fx.spaceDuck = 0.8f;
+      add("AMP & DRIVE", "Fuzz Wall", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.7f} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 2; p.punchTime = 0.02f;
+      p.blockOn[BlkAmp] = true; p.amp.type = AmpType::HiGain; p.amp.gain = 0.6f; p.amp.bass = 2; p.amp.mid = -3; p.amp.treble = 3; p.amp.cab = CabType::Closed4x12;
+      p.amp.gateDb = -45; p.amp.gateRelease = 0.04f;
+      p.blockOn[BlkGritB] = true; p.grit2Type = GritType::OdSilicon; p.grit2Drive = 0.3f; p.grit2Tone = 0.6f; // the boost in front of the amp
+      p.chain = chainWith({ BlkFilter, BlkEnv, BlkGritB, BlkAmp, BlkGritA, BlkPhaser, BlkChorus, BlkDelay, BlkSpace });
+      p.blockOn[BlkGritA] = false; p.filterMode = FilterMode::Off; p.splitHz = 90; p.legato = false; p.sustain = 0.9f; p.release = 0.05f; p.hq = true;
+      add("AMP & DRIVE", "Metal Chug Bass", p); }
+
+    // ---- more for the original categories
+    { Params p = base(); // grime-cinematic: a wide, dark, slow reese with long glides and a ducked room
+      p.table = 6; p.morph = Lane{ {0, 0.55f} }; p.unison = 7; p.detuneCents = 22; p.width = 0.95f; p.toneLevel = 0.6f; p.punchSemis = 0;
+      p.glideTime = 0.22f; p.legato = true; p.drive = Lane{ {0, 0.2f} }; p.bite = 0.1f;
+      p.filterMode = FilterMode::LowPass24; p.filterQ = 1.6f; p.filterHz = Lane{ {0, 500}, {4.0f, 1100, -1}, {8.0f, 500, 1} };
+      p.filterHz.loop = true; p.filterHz.sync = true; p.filterHz.freeRun = true;
+      p.drift = Lane{ {0.0f, 0}, {1.5f, 0}, {4.0f, -0.6f, -1} };
+      p.analogSat = AnalogSat::Transformer; p.analogAmount = 0.45f; p.analogDrift = 0.3f;
+      p.fx.chorusMix = 0.3f; p.fx.spaceMix = 0.35f; p.fx.spaceSize = 0.95f; p.fx.spaceDecay = 6; p.fx.spaceDamp = 0.6f; p.fx.spaceDuck = 0.75f;
+      p.splitHz = 120; p.monoBelow = 130; p.sustain = 1.0f; p.release = 0.6f; p.glue = 0.35f;
+      add("ROLLERS & REESE", "Ruin Reese", p); }
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.5f} }; p.unison = 5; p.detuneCents = 16; p.width = 1; p.toneLevel = 0.6f; p.punchSemis = 0;
+      p.glideTime = 0.3f; p.drive = Lane{ {0, 0.35f} }; p.gritType = GritType::OdLed; p.chain = gritAfterEnv;
+      p.filterMode = FilterMode::LowPass24; p.filterQ = 2; p.filterHz = Lane{ {0, 700}, {0.5f, 1600, -1}, {1.0f, 700, 1} }; p.filterHz.loop = true; p.filterHz.sync = true;
+      p.splitHz = 120; p.sustain = 1.0f;
+      add("ROLLERS & REESE", "Glide Reese", p); }
+    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.4f} }; p.unison = 1; p.toneLevel = 0.5f; p.punchSemis = 9; p.punchTime = 0.05f;
+      p.drive = Lane{ {0, 0.45f} }; p.gritType = GritType::OdSilicon; p.gritTone = 0.6f; p.splitHz = 90; p.click = 0.3f;
+      p.transOn = true; p.transType = 0; p.transLevel = 0.35f; p.filterMode = FilterMode::Off; p.sustain = 0.85f; p.decay = 3;
+      add("808", "Punch 808", p); }
+    { Params p = base(); p.table = 1; p.morph = Lane{ {0, 0.3f} }; p.unison = 1; p.toneLevel = 0.45f; p.punchSemis = 12; p.punchTime = 0.06f;
+      p.drift = Lane{ {0.0f, 0}, {0.5f, 0}, {2.5f, -12.0f, -2} }; // the long grime drop
+      p.drive = Lane{ {0, 0.25f} }; p.filterMode = FilterMode::Off; p.sustain = 0.9f; p.decay = 4;
+      add("808", "Long Drop 808", p); }
+    { Params p = base(); // macros set up: 1 = filth (grit + morph + phaser), 2 = open (filter), 3 = space
+      p.table = 8; p.morph = Lane{ {0, 0.3f} }; p.unison = 3; p.detuneCents = 7; p.toneLevel = 0.55f; p.punchSemis = 5; p.punchTime = 0.03f;
+      p.drive = Lane{ {0, 0.25f} }; p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 600} }; p.filterQ = 3; p.splitHz = 130;
+      p.fx.phaserMode = PhaserMode::FilterCurve; p.fx.phaserMix = 0.0f; p.fx.phaserFeedback = 0.6f;
+      p.macroSlots[0] = { { { MD_GritAmount, 0.5f }, { MD_Morph, 0.5f }, { MD_PhaserMix, 0.8f } } };
+      p.macroSlots[1] = { { { MD_FilterOffset, 0.6f }, { MD_FilterQ, 0.3f }, { MD_None, 1.0f } } };
+      p.macroSlots[2] = { { { MD_SpaceMix, 0.5f }, { MD_DelayMix, 0.35f }, { MD_None, 1.0f } } };
+      p.macro = { 0.3f, 0.3f, 0.0f, 0.0f }; p.wheelDest = ModWheelDest::Macro1; p.sustain = 0.9f;
+      add("MOVEMENT", "Macro Morpher", p); }
+    { Params p = base(); p.table = 8; p.unison = 3; p.detuneCents = 8; p.toneLevel = 0.6f; p.punchSemis = 5; p.punchTime = 0.03f;
+      p.morph = Lane{ {0, 0.3f}, {0.125f, 0.8f, -2}, {0.25f, 0.3f, 2} }; p.morph.loop = true; p.morph.sync = true; p.morph.freeRun = true;
+      p.drive = Lane{ {0, 0.55f} }; p.gritType = GritType::Muff; p.gritTone = 0.35f; p.splitHz = 140;
+      p.blockOn[BlkAmp] = true; p.amp.type = AmpType::Crunch; p.amp.gain = 0.45f; p.amp.cab = CabType::Closed4x12; p.amp.cabMix = 0.6f;
+      p.filterMode = FilterMode::Notch; p.filterHz = Lane{ {0, 500}, {0.25f, 2000, -1}, {0.5f, 500, 1} }; p.filterHz.loop = true; p.filterHz.sync = true; p.filterHz.freeRun = true; p.filterQ = 1.2f;
+      p.sustain = 0.9f; p.glue = 0.6f; p.legato = false;
+      add("NEURO", "Neuro Fuzz Cab", p); }
+
     return v;
 }
 

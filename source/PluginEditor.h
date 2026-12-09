@@ -115,7 +115,8 @@ private:
     void refreshViewBox();
     void updateModeButtons();
 public:
-    void applyShape(int shape); // 1 flat, 2 rise, 3 fall, 4 reverse swell, 5 decay, 6 gate, 7 wobble
+    void applyShape(int shape);
+    void showShapeMenu(); // 1 flat, 2 rise, 3 fall, 4 reverse swell, 5 decay, 6 gate, 7 wobble
 private:
     void commit();
     void selectLane(int i);

@@ -233,6 +233,7 @@ juce::ValueTree TailformProcessor::stateTree(bool withBlobs)
 
 void TailformProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    const juce::ScopedLock sl(stateLock);
     if (auto xml = stateTree(true).createXml()) copyXmlToBinary(*xml, destData);
 }
 
@@ -255,6 +256,7 @@ void TailformProcessor::applyStateTree(juce::ValueTree tree)
 
 void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    const juce::ScopedLock sl(stateLock);
     if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
         auto tree = juce::ValueTree::fromXml(*xml);
         if (!tree.hasType(apvts.state.getType())) return;
@@ -582,6 +584,8 @@ uint64_t TailformProcessor::sceneHash() const
 
 void TailformProcessor::timerCallback()
 {
+    const juce::ScopedTryLock tl(stateLock);
+    if (!tl.isLocked()) return; // the host is saving or loading right now: try again next tick
     // ---- undo history: a change becomes a step once it has settled and no mouse button is held
     if (historyResetPending.exchange(false)) { history.clear(); historyPos = -1; captureIfChanged(false); }
     else {
@@ -920,7 +924,7 @@ void TailformProcessor::randomizeTexture()
     auto pick = [&R](std::initializer_list<float> v) { return *(v.begin() + R.nextInt((int)v.size())); };
     const bool sample = texSample != nullptr && R.nextFloat() < 0.5f;
     setParam(ids::texSource, sample ? 6.0f : pick({ 4, 5, 5, 3, 2 })); // noise, wavetable (x2), saw, square
-    setParam(ids::texTable, (float)R.nextInt(tf::TableBank::get().size()));
+    { int t = R.nextInt(tf::TableBank::get().size()); if (t >= tf::TableBank::CustomIndex) ++t; setParam(ids::texTable, (float)t); }
     const bool fixed = R.nextFloat() < 0.3f;
     setParam(ids::texPitch, fixed ? 1.0f : 0.0f);
     setParam(ids::texRoot, (float)(33 + R.nextInt(25)));
