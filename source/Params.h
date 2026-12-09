@@ -47,7 +47,15 @@ inline const std::vector<ExtraParam>& extraParams()
                       float (*g)(const P&), void (*st)(P&, float)) { v.push_back({ ExtraParam::Choice, id, name, 0, (float)opts.size() - 1, (float)def, 0, "", opts, true, g, st }); };
         auto bo = [&](const char* id, const char* name, bool def,
                       float (*g)(const P&), void (*st)(P&, float)) { v.push_back({ ExtraParam::Bool, id, name, 0, 1, def ? 1.0f : 0.0f, 0, "", { "Off", "On" }, true, g, st }); };
-        (void)fl; (void)ch;
+        const juce::StringArray gritTypes { "Classic", "Overdrive L", "Overdrive N", "Overdrive S", "Muff Fuzz" };
+        ch("gritType", "Grit Type", gritTypes, 0, [](const P& p) { return (float)(int)p.gritType; }, [](P& p, float x) { p.gritType = (tf::GritType)(int)std::lround(x); });
+        fl("gritTone", "Grit Tone", 0, 1, 0.5f, 0, "", [](const P& p) { return p.gritTone; }, [](P& p, float x) { p.gritTone = x; });
+        fl("gritMix", "Grit Mix", 0, 1, 1, 0, "", [](const P& p) { return p.gritMix; }, [](P& p, float x) { p.gritMix = x; });
+        ch("grit2Type", "Grit 2 Type", gritTypes, 1, [](const P& p) { return (float)(int)p.grit2Type; }, [](P& p, float x) { p.grit2Type = (tf::GritType)(int)std::lround(x); });
+        fl("grit2Drive", "Grit 2 Drive", 0, 1.5f, 0.5f, 0, "", [](const P& p) { return p.grit2Drive; }, [](P& p, float x) { p.grit2Drive = x; });
+        fl("grit2Tone", "Grit 2 Tone", 0, 1, 0.5f, 0, "", [](const P& p) { return p.grit2Tone; }, [](P& p, float x) { p.grit2Tone = x; });
+        fl("grit2Mix", "Grit 2 Mix", 0, 1, 1, 0, "", [](const P& p) { return p.grit2Mix; }, [](P& p, float x) { p.grit2Mix = x; });
+        ch("quality", "Quality", { "Normal", "HQ (4x)" }, 0, [](const P& p) { return p.hq ? 1.0f : 0.0f; }, [](P& p, float x) { p.hq = x > 0.5f; });
 
         // processing order (one integer per order) + each block's on/off dot
         v.push_back({ ExtraParam::Int, "chainOrder", "Processing Order", 0, (float)(tf::NumChainOrders - 1), 0, 0, "", {}, false,
@@ -376,6 +384,7 @@ inline void writePatchToState(juce::AudioProcessorValueTreeState& s, const tf::S
     set(ids::texRing, t.ring); set(ids::texRingRatio, t.ringRatio); set(ids::texResoMix, t.resoMix); set(ids::texResoDecay, t.resoDecay);
     set(ids::texFold, t.fold); set(ids::texCrush, t.crush); set(ids::texChop, t.chop); set(ids::texFxSend, t.fxSend);
     set("chainOrder", (float)tf::encodeChain(tmp.chain));
+    set("gritType", (float)(int)tmp.gritType); set("gritTone", tmp.gritTone); set("gritMix", tmp.gritMix); set("grit2Drive", tmp.grit2Drive);
 }
 
 // the texture parameters (for Randomize / Nudge / Undo)

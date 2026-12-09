@@ -289,10 +289,11 @@ private:
     std::vector<std::unique_ptr<ChoiceBox>> choices;
     std::vector<std::unique_ptr<Toggle>> toggles;
     std::vector<std::unique_ptr<Panel>> panels;
-    std::vector<Panel*> row1, row2;          // MAIN page
-    std::vector<Panel*> texRow1, texRow2;    // TEXTURE page
-    std::vector<Panel*> fxRow1, fxRow2;      // FX page
-    juce::TextButton pageBtn[3];
+public:
+    enum Page { PageMain = 0, PageTexture, PageLayers, PageDrive, PageFx, PagePlay, NumPages };
+private:
+    std::array<std::array<std::vector<Panel*>, 2>, NumPages> pageRows; // two rows of panels per page
+    juce::TextButton pageBtn[NumPages];
     std::unique_ptr<SampleSlot> sampleSlot;
     std::unique_ptr<GeneratePanel> generatePanel;
     void showPage(int page);

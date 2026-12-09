@@ -951,7 +951,7 @@ void PresetBar::paint(Graphics& g)
 void PresetBar::resized()
 {
     auto r = getLocalBounds().reduced(0, 10);
-    auto mid = r.withLeft(452).withRight(1036); // right of the page tabs, left of SAVE / INIT
+    auto mid = r.withLeft(628).withRight(1036); // right of the page tabs (room for six), left of SAVE / INIT
     undoBtn.setBounds(mid.removeFromLeft(38));
     redoBtn.setBounds(mid.removeFromLeft(38));
     mid.removeFromLeft(8);
@@ -1150,11 +1150,11 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     content.addAndMakeVisible(sceneStrip);
 
     const int K = 66;
-    auto mkPanel = [&](const String& t, std::vector<Panel*>& row) { panels.push_back(std::make_unique<Panel>(t)); row.push_back(panels.back().get()); content.addAndMakeVisible(*panels.back()); return panels.back().get(); };
+    auto mkPanel = [&](const String& t, int page, int row) { panels.push_back(std::make_unique<Panel>(t)); pageRows[(size_t)page][(size_t)row].push_back(panels.back().get()); content.addAndMakeVisible(*panels.back()); return panels.back().get(); };
     auto choice = [&](const String& id, const String& l) -> ChoiceBox& { choices.push_back(std::make_unique<ChoiceBox>(proc.apvts, id, l)); return *choices.back(); };
     auto toggle = [&](const String& id, const String& l) -> Toggle& { toggles.push_back(std::make_unique<Toggle>(proc.apvts, id, l)); return *toggles.back(); };
 
-    auto* pitch = mkPanel("PITCH + MOTION", row1);
+    auto* pitch = mkPanel("PITCH + MOTION", PageMain, 0);
     pitch->add(knob(ids::punch, "Punch"), K);
     pitch->add(knob(ids::punchTime, "Punch Time"), K);
     pitch->add(knob(ids::glide, "Glide"), K);
@@ -1162,12 +1162,12 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     pitch->add(knob(ids::motionSpeed, "Speed"), K);
     pitch->addColumn({ &toggle(ids::legato, "LEGATO"), &toggle(ids::punchOnLegato, "PUNCH ON SLIDE") }, 120);
 
-    auto* sub = mkPanel("SUB", row1);
+    auto* sub = mkPanel("SUB", PageMain, 0);
     sub->add(knob(ids::subLevel, "Level"), K);
     sub->add(knob(ids::subDrive, "Drive"), K);
     sub->add(choice(ids::subOct, "Octave"), 80);
 
-    auto* tone = mkPanel("BODY", row1);
+    auto* tone = mkPanel("BODY", PageMain, 0);
     tone->add(knob(ids::toneLevel, "Level"), K);
     tone->add(knob(ids::morphOffset, "Morph Off", true), K);
     tone->add(knob(ids::toneLowCut, "Low Cut"), K);
@@ -1175,79 +1175,85 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     tone->add(knob(ids::detune, "Detune"), K);
     tone->add(knob(ids::width, "Width"), K);
 
-    auto* grit = mkPanel("GRIT", row2);
+    auto* grit = mkPanel("GRIT", PageMain, 1);
+    grit->add(choice("gritType", "Type"), 112);
+    grit->add(knob(ids::driveAmount, "Grit Amt"), K);
     grit->add(knob(ids::bite, "Bite"), K);
     grit->add(knob(ids::biteTime, "Bite Time"), K);
-    grit->add(knob(ids::driveAmount, "Grit Amt"), K);
+    grit->add(knob("gritTone", "Tone"), K);
+    grit->add(knob("gritMix", "Mix"), K);
     grit->add(knob(ids::splitHz, "Split"), K);
 
-    auto* filt = mkPanel("MOTION FILTER", row2);
+    auto* filt = mkPanel("MOTION FILTER", PageMain, 1);
     filt->add(choice(ids::filterMode, "Mode"), 104);
     filt->add(knob(ids::filterOffset, "Offset", true), K);
     filt->add(knob(ids::filterQ, "Q"), K);
     filt->add(knob(ids::filterGain, "Gain"), K);
     filt->add(knob(ids::combFb, "Comb FB", true), K);
 
-    auto* amp = mkPanel("AMP", row2);
+    auto* amp = mkPanel("AMP", PageMain, 1);
     amp->add(knob(ids::attack, "Attack"), K);
     amp->add(knob(ids::decay, "Decay"), K);
     amp->add(knob(ids::sustain, "Sustain"), K);
     amp->add(knob(ids::release, "Release"), K);
     amp->add(knob(ids::click, "Click"), K);
-
-    auto* out = mkPanel("OUTPUT", row2);
-    out->add(knob(ids::velSens, "Velocity"), K);
-    out->add(knob(ids::glue, "Glue"), K);
-    out->add(knob(ids::monoBelow, "Mono <"), K);
-    out->add(knob(ids::outGain, "Output"), K);
+    amp->add(knob(ids::velSens, "Velocity"), K);
 
     // ---- TEXTURE page
     sampleSlot = std::make_unique<SampleSlot>(proc);
     generatePanel = std::make_unique<GeneratePanel>(proc);
-    auto* tsrc = mkPanel("TEXTURE SOURCE", texRow1);
+    auto* tsrc = mkPanel("TEXTURE SOURCE", PageTexture, 0);
     tsrc->add(choice(ids::texSource, "Source"), 104);
     tsrc->add(choice(ids::texTable, "Table"), 120);
     tsrc->add(*sampleSlot, 124);
     tsrc->add(knob(ids::texLevel, "Level"), K);
-    auto* tpitch = mkPanel("PITCH", texRow1);
+    auto* tpitch = mkPanel("PITCH", PageTexture, 0);
     tpitch->add(choice(ids::texPitch, "Pitch"), 110);
     tpitch->add(knob(ids::texSemi, "Semi", true), K);
     tpitch->add(knob(ids::texRoot, "Root"), K);
-    auto* tgrain = mkPanel("GRAINS / POSITION", texRow1);
+    auto* tgrain = mkPanel("GRAINS / POSITION", PageTexture, 0);
     tgrain->add(knob(ids::texGrainSize, "Size"), K);
     tgrain->add(knob(ids::texGrainDensity, "Density"), K);
     tgrain->add(knob(ids::texGrainJitter, "Jitter"), K);
     tgrain->add(knob(ids::texMorph, "Position", true), K);
-    auto* tshape = mkPanel("SHAPE", texRow1);
+    auto* tshape = mkPanel("SHAPE", PageTexture, 0);
     tshape->add(choice(ids::texEnv, "Envelope"), 96);
     tshape->add(knob(ids::texDecay, "Hit Decay"), K);
     tshape->add(knob(ids::texWidth, "Width"), K);
     tshape->add(knob(ids::texFxSend, "FX Send"), K);
 
-    auto* tinh = mkPanel("INHARMONIC", texRow2);
+    auto* tinh = mkPanel("INHARMONIC", PageTexture, 1);
     tinh->add(knob(ids::texShift, "Shift", true), K);
     tinh->add(knob(ids::texRing, "Ring"), K);
     tinh->add(knob(ids::texRingRatio, "Ratio"), K);
-    auto* treso = mkPanel("RESONATORS", texRow2);
+    auto* treso = mkPanel("RESONATORS", PageTexture, 1);
     treso->add(choice(ids::texReso, "Tuning"), 104);
     treso->add(knob(ids::texResoMix, "Mix"), K);
     treso->add(knob(ids::texResoDecay, "Ring Time"), K);
-    auto* tdest = mkPanel("DESTROY", texRow2);
+    auto* tdest = mkPanel("DESTROY", PageTexture, 1);
     tdest->add(knob(ids::texFold, "Fold"), K);
     tdest->add(knob(ids::texCrush, "Crush"), K);
-    auto* tchop = mkPanel("CHOP (SOFT)", texRow2);
+    auto* tchop = mkPanel("CHOP (SOFT)", PageTexture, 1);
     tchop->add(knob(ids::texChop, "Depth"), K);
     tchop->add(choice(ids::texChopRate, "Rate"), 80);
     tchop->add(knob(ids::texChopSmooth, "Smooth"), K);
-    auto* tgen = mkPanel("GENERATE", texRow2);
+    auto* tgen = mkPanel("GENERATE", PageTexture, 1);
     tgen->add(*generatePanel, 236);
 
     // ---- FX page
-    auto* fan = mkPanel("ANALOG", fxRow1);
+    // ---- DRIVE page
+    auto* fg2 = mkPanel("GRIT 2", PageDrive, 0);
+    fg2->add(choice("grit2Type", "Type"), 112);
+    fg2->add(knob("grit2Drive", "Drive"), K);
+    fg2->add(knob("grit2Tone", "Tone"), K);
+    fg2->add(knob("grit2Mix", "Mix"), K);
+    auto* fq = mkPanel("QUALITY", PageDrive, 0);
+    fq->add(choice("quality", "Grit"), 112);
+    auto* fan = mkPanel("ANALOG", PageDrive, 1);
     fan->add(knob(ids::analogDrift, "Drift"), K);
     fan->add(choice(ids::analogSat, "Saturation"), 110);
     fan->add(knob(ids::analogAmount, "Amount"), K);
-    auto* fph = mkPanel("PHASER", fxRow1);
+    auto* fph = mkPanel("PHASER", PageFx, 0);
     fph->add(choice(ids::phaserMode, "Mode"), 104);
     fph->add(choice(ids::phaserStages, "Stages"), 66);
     fph->add(knob(ids::phaserRate, "Rate"), K);
@@ -1256,18 +1262,18 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     fph->add(knob(ids::phaserDepth, "Depth"), K);
     fph->add(knob(ids::phaserFeedback, "Feedback", true), K);
     fph->add(knob(ids::phaserMix, "Mix"), K);
-    auto* fch = mkPanel("CHORUS", fxRow1);
+    auto* fch = mkPanel("CHORUS", PageFx, 0);
     fch->add(knob(ids::chorusMix, "Mix"), K);
     fch->add(knob(ids::chorusRate, "Rate"), K);
     fch->add(knob(ids::chorusDepth, "Depth"), K);
-    auto* fsp = mkPanel("SPACE (SUB STAYS DRY)", fxRow2);
+    auto* fsp = mkPanel("SPACE (SUB STAYS DRY)", PageFx, 1);
     fsp->add(knob(ids::spaceMix, "Mix"), K);
     fsp->add(knob(ids::spaceSize, "Size"), K);
     fsp->add(knob(ids::spaceDecay, "Decay"), K);
     fsp->add(knob(ids::spaceDamp, "Damping"), K);
     fsp->add(knob(ids::spacePreDelay, "Pre-delay"), K);
     fsp->add(knob(ids::spaceDuck, "Duck"), K);
-    auto* feq = mkPanel("EQ", fxRow2);
+    auto* feq = mkPanel("EQ", PageFx, 1);
     feq->add(knob(ids::eqLowGain, "Low", true), K);
     feq->add(knob(ids::eqLowFreq, "Low Hz"), K);
     feq->add(knob(ids::eqMidGain, "Mid", true), K);
@@ -1276,20 +1282,27 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     feq->add(knob(ids::eqHighGain, "High", true), K);
     feq->add(knob(ids::eqHighFreq, "High Hz"), K);
     feq->add(knob(ids::eqHighCut, "High Cut"), K);
+    auto* out = mkPanel("MASTER", PageFx, 1);
+    out->add(knob(ids::glue, "Glue"), K);
+    out->add(knob(ids::monoBelow, "Mono <"), K);
+    out->add(knob(ids::outGain, "Output"), K);
 
     blockPanels = { { tf::BlkGritA, grit }, { -2, grit }, { tf::BlkFilter, filt }, { tf::BlkEnv, amp }, { -1, sub },
-                    { tf::BlkPhaser, fph }, { tf::BlkChorus, fch }, { tf::BlkSpace, fsp }, { -3, feq } };
+                    { tf::BlkGritB, fg2 }, { tf::BlkPhaser, fph }, { tf::BlkChorus, fch }, { tf::BlkSpace, fsp }, { -3, feq } };
     flowStrip.onJump = [this](int b) { jumpTo(b); };
 
     // page tabs
-    const char* pageNames[] = { "MAIN", "TEXTURE", "FX" };
-    for (int i = 0; i < 3; ++i) {
+    const char* pageNames[] = { "MAIN", "TEXTURE", "LAYERS", "DRIVE", "FX", "PLAY" };
+    int tabX = 176;
+    for (int i = 0; i < NumPages; ++i) {
         pageBtn[i].setButtonText(pageNames[i]);
         pageBtn[i].setRadioGroupId(88);
         pageBtn[i].setClickingTogglesState(true);
         pageBtn[i].onClick = [this, i] { if (pageBtn[i].getToggleState()) showPage(i); };
-        content.addAndMakeVisible(pageBtn[i]);
-        pageBtn[i].setBounds(176 + i * 88, 12, 84, 34);
+        const bool used = !pageRows[(size_t)i][0].empty() || !pageRows[(size_t)i][1].empty();
+        content.addChildComponent(pageBtn[i]);
+        pageBtn[i].setVisible(used); // a page appears once it has something on it
+        if (used) { pageBtn[i].setBounds(tabX, 12, 70, 34); tabX += 74; }
     }
 
     // layout in design coordinates (the whole content is scaled as a unit)
@@ -1300,21 +1313,17 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     waveView.setBounds(824, 96, W - 838, 328);
     sceneStrip.setBounds(14, 432, W - 28, 82);
     auto layoutRow = [&](std::vector<Panel*>& row, int y, int h) {
+        if (row.empty()) return;
         int pref = 0; for (auto* pn : row) pref += pn->preferredWidth();
         const int gap = 10, avail = W - 28 - gap * ((int)row.size() - 1);
-        const float scale = (float)avail / (float)pref;
+        const float fit = (float)avail / (float)pref, scale = std::min(fit, 1.3f); // sparse rows don't stretch forever
         int x = 14;
         for (size_t i = 0; i < row.size(); ++i) {
-            const int w = i + 1 == row.size() ? W - 14 - x : (int)std::round(row[i]->preferredWidth() * scale);
+            const int w = i + 1 == row.size() && fit <= 1.3f ? W - 14 - x : (int)std::round(row[i]->preferredWidth() * scale);
             row[i]->setBounds(x, y, w, h); x += w + gap;
         }
     };
-    layoutRow(row1, 522, 182);
-    layoutRow(row2, 712, 182);
-    layoutRow(texRow1, 522, 182);
-    layoutRow(texRow2, 712, 182);
-    layoutRow(fxRow1, 522, 182);
-    layoutRow(fxRow2, 712, 182);
+    for (auto& pg : pageRows) { layoutRow(pg[0], 522, 182); layoutRow(pg[1], 712, 182); }
     pageBtn[0].setToggleState(true, dontSendNotification);
     showPage(0);
 
@@ -1348,8 +1357,9 @@ void TailformEditor::jumpTo(int block)
     auto it = blockPanels.find(block);
     if (it == blockPanels.end()) return;
     auto* pn = it->second;
-    auto in = [pn](const std::vector<Panel*>& row) { return std::find(row.begin(), row.end(), pn) != row.end(); };
-    const int page = in(row1) || in(row2) ? 0 : in(texRow1) || in(texRow2) ? 1 : 2;
+    int page = 0;
+    for (int i = 0; i < NumPages; ++i)
+        for (auto& row : pageRows[(size_t)i]) if (std::find(row.begin(), row.end(), pn) != row.end()) page = i;
     if (page != currentPage) { pageBtn[page].setToggleState(true, sendNotificationSync); showPage(page); }
     pn->flash();
 }
@@ -1357,12 +1367,8 @@ void TailformEditor::jumpTo(int block)
 void TailformEditor::showPage(int page)
 {
     currentPage = page;
-    for (auto* pn : row1) pn->setVisible(page == 0);
-    for (auto* pn : row2) pn->setVisible(page == 0);
-    for (auto* pn : texRow1) pn->setVisible(page == 1);
-    for (auto* pn : texRow2) pn->setVisible(page == 1);
-    for (auto* pn : fxRow1) pn->setVisible(page == 2);
-    for (auto* pn : fxRow2) pn->setVisible(page == 2);
+    for (int i = 0; i < NumPages; ++i)
+        for (auto& row : pageRows[(size_t)i]) for (auto* pn : row) pn->setVisible(page == i);
 }
 
 TailformEditor::~TailformEditor()

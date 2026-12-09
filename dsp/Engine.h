@@ -11,6 +11,7 @@
 #include "Texture.h"
 #include "Fx.h"
 #include "Chain.h"
+#include "Grit.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -38,13 +39,6 @@ struct Comb
     }
 };
 
-struct DCBlock
-{
-    float x1 = 0, y1 = 0, R = 0.9995f;
-    void set(float sr) { R = 1.0f - 2.0f * (float)M_PI * 6.0f / sr; }
-    float tick(float x) { const float y = x - x1 + R * y1; x1 = x; y1 = y; return y; }
-    void reset() { x1 = y1 = 0; }
-};
 
 // Linkwitz-Riley 8th-order split (Butterworth-4 squared): 48 dB/oct, low + high sums to an allpass.
 // Steep on purpose: heavy grit on the high band would otherwise amplify what leaks in from below the split.
@@ -79,7 +73,7 @@ enum SceneField {
     SF_Bite, SF_DriveAmount, SF_FilterMode, SF_FilterOffset, SF_FilterQ, SF_FilterGain, SF_CombFb,
     SF_TexLevel, SF_TexSemi, SF_TexMorph, SF_TexShift, SF_TexRing, SF_TexRingRatio, SF_TexResoMix, SF_TexResoDecay,
     SF_TexFold, SF_TexCrush, SF_TexChop, SF_TexFxSend,
-    SF_Chain,
+    SF_Chain, SF_GritType, SF_GritTone, SF_GritMix, SF_Grit2Drive,
     SF_Count
 };
 enum class Interp { Linear, Log, Nearest };
@@ -94,7 +88,8 @@ inline const SceneFieldInfo& sceneFieldInfo(int f)
         { "texLevel", Interp::Linear }, { "texSemi", Interp::Linear }, { "texMorph", Interp::Linear }, { "texShift", Interp::Linear },
         { "texRing", Interp::Linear }, { "texRingRatio", Interp::Log }, { "texResoMix", Interp::Linear }, { "texResoDecay", Interp::Linear },
         { "texFold", Interp::Linear }, { "texCrush", Interp::Linear }, { "texChop", Interp::Linear }, { "texFxSend", Interp::Linear },
-        { "chain", Interp::Nearest },
+        { "chain", Interp::Nearest }, { "gritType", Interp::Nearest }, { "gritTone", Interp::Linear }, { "gritMix", Interp::Linear },
+        { "grit2Drive", Interp::Linear },
     };
     return info[f];
 }
@@ -143,6 +138,9 @@ struct Params
     // grit
     Lane  drive { {0, 0.2f} };                     // 0..1
     float bite = 0.5f, biteTime = 0.03f;          // extra drive burst at the attack
+    GritType gritType = GritType::Classic; float gritTone = 0.5f, gritMix = 1.0f;
+    GritType grit2Type = GritType::OdLed; float grit2Drive = 0.5f, grit2Tone = 0.5f, grit2Mix = 1.0f;
+    bool hq = false;                               // 2x oversampled grit
 
     // motion filter
     FilterMode filterMode = FilterMode::Peak;
@@ -212,6 +210,7 @@ inline ScenePatch patchFromParams(const Params& p)
     s[SF_TexRing] = t.ring; s[SF_TexRingRatio] = t.ringRatio; s[SF_TexResoMix] = t.resoMix; s[SF_TexResoDecay] = t.resoDecay;
     s[SF_TexFold] = t.fold; s[SF_TexCrush] = t.crush; s[SF_TexChop] = t.chop; s[SF_TexFxSend] = t.fxSend;
     s[SF_Chain] = (float)encodeChain(p.chain);
+    s[SF_GritType] = (float)(int)p.gritType; s[SF_GritTone] = p.gritTone; s[SF_GritMix] = p.gritMix; s[SF_Grit2Drive] = p.grit2Drive;
     return s;
 }
 
@@ -230,6 +229,8 @@ inline void applyPatch(const ScenePatch& s, Params& p)
     p.filterOffsetOct = s[SF_FilterOffset]; p.filterQ = s[SF_FilterQ]; p.filterGain = s[SF_FilterGain]; p.combFb = s[SF_CombFb];
     applyTexFields(s, p.tex);
     p.chain = decodeChain((int)std::lround(s[SF_Chain]));
+    p.gritType = (GritType)std::clamp((int)std::lround(s[SF_GritType]), 0, NumGritTypes - 1);
+    p.gritTone = s[SF_GritTone]; p.gritMix = s[SF_GritMix]; p.grit2Drive = s[SF_Grit2Drive];
 }
 
 class Engine
@@ -261,7 +262,7 @@ public:
     {
         sr = sampleRate;
         for (auto& c : comb) c.init((int)(sr / 15.0f) + 4);
-        for (auto& d : dcb) d.set(sr);
+        gritUnitA.prepare(sr); gritUnitB.prepare(sr);
         texture.prepare(sr);
         fxUnit.prepare(sr);
         meterC = std::exp(-1.0f / (0.15f * sr));
@@ -275,7 +276,7 @@ public:
         for (auto& f : pk) f.reset();
         for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
-        for (auto& d : dcb) d.reset();
+        gritUnitA.reset(); gritUnitB.reset();
         for (auto& x : split) x.reset();
         sideHp.reset();
         texture.reset();
@@ -489,7 +490,7 @@ public:
                 switch (blk) {
                     case BlkGritA:  gritA(tl, tr); break;
                     case BlkFilter: motionFilter(tl, tr, s); break;
-                    case BlkGritB:  break;
+                    case BlkGritB:  gritB(tl, tr); break;
                     case BlkAmp:    break;
                     case BlkPhaser: fxUnit.processPhaser(p.fx, tl, tr, beatsNow, lastFilterHz); break;
                     case BlkChorus: fxUnit.processChorus(p.fx, tl, tr); break;
@@ -535,9 +536,15 @@ private:
     // ---- blocks
     void gritA(float& tl, float& tr)
     {
-        const float g = 1.0f + 40.0f * gritDv * gritDv;
-        const float gn = 1.0f / std::tanh(g);
-        tl = dcb[0].tick(std::tanh(g * tl) * gn); tr = dcb[1].tick(std::tanh(g * tr) * gn);
+        auto ty = [](float v) { return (GritType)std::clamp((int)std::lround(v), 0, NumGritTypes - 1); };
+        gritUnitA.process(tl, tr, ty(work[(size_t)si0][SF_GritType]), ty(work[(size_t)si1][SF_GritType]), sw,
+                          gritDv, sp[SF_GritTone], sp[SF_GritMix], p.hq);
+    }
+
+    void gritB(float& tl, float& tr)
+    {
+        const float d = std::clamp(sp[SF_Grit2Drive], 0.0f, 1.5f);
+        gritUnitB.process(tl, tr, p.grit2Type, p.grit2Type, 0.0f, d, p.grit2Tone, p.grit2Mix, p.hq);
     }
 
     void motionFilter(float& tl, float& tr, int s)
@@ -666,7 +673,7 @@ private:
     float env = 0, vel = 1, t = 0, tPunch = 0, cur = 36, target = 36, bend = 0, modWheel = 0;
     double bpm = 120.0, blockPpq = 0.0, freeT = 0.0; bool hostPlaying = false; int64_t transportSamples = 0;
     double subPhase = 0; std::array<double, 7> uPhase {};
-    std::array<SVF, 2> hpf, pk, pk2; std::array<Comb, 2> comb; std::array<DCBlock, 2> dcb; std::array<Crossover, 2> split; SVF sideHp;
+    std::array<SVF, 2> hpf, pk, pk2; std::array<Comb, 2> comb; GritUnit gritUnitA, gritUnitB; std::array<Crossover, 2> split; SVF sideHp;
     float splitHz = -1.0f;
     std::vector<int> held;
     uint32_t rng = 12345;

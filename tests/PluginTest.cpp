@@ -159,6 +159,49 @@ int main(int argc, char** argv)
         CHECK(tailC < tailA * 0.05, "space before ENV should be gated with the note");
     }
 
+    // 18) grit types: level-matched, actually different, and HQ cuts aliasing
+    {
+        auto renderGrit = [](tf::GritType type, float drive, bool hq, int note, std::vector<float>* spec = nullptr) {
+            tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+            e.p.subLevel = 0; e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.punchSemis = 0; e.p.sustain = 1; e.p.bite = 0;
+            e.p.filterMode = tf::FilterMode::Off; e.p.drive = tf::Lane{ { 0, drive } }; e.p.gritType = type; e.p.hq = hq; e.p.unison = 1;
+            e.p.toneLowCut = 20; e.p.morph = tf::Lane{ { 0, 0.0f } }; e.p.table = 6; // Reese saw
+            e.noteOn(note, 1.0f);
+            std::vector<float> L(48000), R(48000); e.process(L.data(), R.data(), 48000);
+            double acc = 0; for (size_t i = 12000; i < L.size(); ++i) acc += L[i] * L[i];
+            if (spec) *spec = std::vector<float>(L.begin() + 12000, L.begin() + 12000 + 32768);
+            return 10.0 * std::log10(acc / (double)(L.size() - 12000));
+        };
+        const char* names[] = { "Classic", "OD L", "OD N", "OD S", "Muff" };
+        for (float drive : { 0.3f, 0.8f }) {
+            const double ref = renderGrit(tf::GritType::Classic, drive, false, 36);
+            std::printf("grit types at drive %.1f:", drive);
+            for (int t = 1; t < tf::NumGritTypes; ++t) {
+                const double db = renderGrit((tf::GritType)t, drive, false, 36) - ref;
+                std::printf("  %s %+.1f dB", names[t], db);
+                CHECK(std::abs(db) < 2.0, "grit type is not level-matched");
+            }
+            std::printf("\n");
+        }
+        // aliasing on a high note: energy away from the harmonics
+        auto aliasDb = [&](bool hq) {
+            std::vector<float> x; renderGrit(tf::GritType::Classic, 1.0f, hq, 91, &x); // G6
+            std::vector<std::complex<double>> b(32768);
+            for (size_t i = 0; i < b.size(); ++i) b[i] = x[i] * (0.5 - 0.5 * std::cos(2 * M_PI * (double)i / 32767));
+            tf::fft(b, false);
+            const double f0 = 440.0 * std::pow(2.0, (91 - 69) / 12.0);
+            double harm = 0, alias = 0;
+            for (size_t k = 1; k < b.size() / 2; ++k) {
+                const double hz = (double)k * 48000 / 32768, near = std::round(hz / f0) * f0;
+                (std::abs(hz - near) < 20 && near > 0 ? harm : alias) += std::norm(b[k]);
+            }
+            return 10 * std::log10(harm / alias);
+        };
+        const double aN = aliasDb(false), aH = aliasDb(true);
+        std::printf("aliasing below harmonics: normal %.1f dB, HQ %.1f dB\n", aN, aH);
+        CHECK(aH > aN + 10, "HQ does not reduce aliasing");
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;
@@ -279,7 +322,7 @@ int main(int argc, char** argv)
         findTabs = [&](Component* c) { if (auto* b = dynamic_cast<TextButton*>(c); b != nullptr && b->getRadioGroupId() == 88) pages.push_back(b); for (auto* ch : c->getChildren()) findTabs(ch); };
         findTabs(ed.get());
         for (auto* b : pages) {
-            if (b->getButtonText() == "MAIN") continue;
+            if (b->getButtonText() == "MAIN" || !b->isVisible()) continue;
             b->triggerClick(); MessageManager::getInstance()->runDispatchLoopUntil(50);
             auto pimg = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
             FileOutputStream pos(outDir.getChildFile("ui_" + b->getButtonText().toLowerCase() + ".png")); pos.setPosition(0); pos.truncate();
@@ -689,7 +732,7 @@ int main(int argc, char** argv)
                 const auto t = b->getButtonText();
                 if (t == "GRIT" && b->getRadioGroupId() == 77) gritTab = b;
                 if (b->getRadioGroupId() == 77 || b->getRadioGroupId() == 88) tabs.push_back(rectOf(b));
-                if (b->getRadioGroupId() == 88) pageTabs.push_back(b);
+                if (b->getRadioGroupId() == 88 && b->isVisible()) pageTabs.push_back(b);
                 if (t == "IMPORT" || t == "SAVE" || t == "LOAD SAMPLE") skip.push_back(rectOf(b).expanded(2)); // open OS file dialogs
             }
             if (auto* fs = dynamic_cast<FlowStrip*>(c)) strip = fs;
@@ -727,7 +770,8 @@ int main(int argc, char** argv)
             CHECK(std::abs(cp.apvts.getRawParameterValue("onGrit")->load() - gritOn) > 0.5f, "clicking GRIT's dot did not switch it");
             click(dot, LB);
             click(at(tf::BlkSpace), LB);
-            CHECK(pageTabs.size() == 3 && pageTabs[2]->getToggleState(), "clicking SPACE did not jump to the FX page");
+            bool onFx = false; for (auto* t : pageTabs) if (t->getButtonText() == "FX") onFx = t->getToggleState();
+            CHECK(onFx, "clicking SPACE did not jump to the FX page");
             if (auto* prm = cp.apvts.getParameter("chainOrder")) prm->setValueNotifyingHost(0.0f);
             std::printf("strip: drag reorders, dot toggles, click jumps\n");
         }
