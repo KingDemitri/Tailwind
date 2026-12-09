@@ -226,19 +226,27 @@ LaneEditor::LaneEditor(TailformProcessor& p) : proc(p)
     freeBtn.setTooltip("Keep moving across notes instead of restarting on each note");
     addAndMakeVisible(syncBtn); addAndMakeVisible(freeBtn);
 
+    clearBtn.setButtonText("SHAPE");
+    clearBtn.setTooltip("Start from a ready-made shape");
     clearBtn.onClick = [this] {
-        auto& l = lane();
-        const float v = l.pts.empty() ? laneInfo(cur).def : l.pts.front().v;
-        l.pts = { { 0.0f, v } }; l.loop = false; l.loopStart = 0;
-        updateLoopButton(); commit();
+        PopupMenu m;
+        m.addItem(1, "Flat");
+        m.addItem(2, "Rise");
+        m.addItem(3, "Fall");
+        m.addItem(4, "Reverse swell (slow, then rushing in)");
+        m.addItem(5, "Decay (fast, then slow)");
+        m.addItem(6, lane().sync ? "Gate 1/16 (looped)" : "Gate 60 ms (looped)");
+        m.addItem(7, lane().sync ? "Wobble 1/8 (looped)" : "Wobble 8 Hz (looped)");
+        m.showMenuAsync(PopupMenu::Options().withTargetComponent(&clearBtn),
+                        [safe = Component::SafePointer<LaneEditor>(this)](int r) { if (safe != nullptr && r > 0) safe->applyShape(r); });
     };
     addAndMakeVisible(clearBtn);
 
     viewBox.onChange = [this] {
         const int i = viewBox.getSelectedItemIndex();
         if (i < 0) return;
-        if (lane().sync) { const float b[] = { 1, 2, 4, 8, 16 }; viewBeats = b[jlimit(0, 4, i)]; }
-        else             { const float s[] = { 1, 2, 4, 8 };     viewSecs = s[jlimit(0, 3, i)]; }
+        if (lane().sync) { const float b[] = { 0.25f, 0.5f, 1, 2, 4, 8, 16 }; viewBeats = b[jlimit(0, 6, i)]; }
+        else             { const float s[] = { 0.05f, 0.1f, 0.25f, 0.5f, 1, 2, 4, 8 }; viewSecs = s[jlimit(0, 7, i)]; }
         repaint();
     };
     addAndMakeVisible(viewBox);
@@ -271,17 +279,41 @@ void LaneEditor::refreshViewBox()
 {
     viewBox.clear(dontSendNotification);
     if (lane().sync) {
-        viewBox.addItemList({ "1 beat", "2 beats", "1 bar", "2 bars", "4 bars" }, 1);
-        const float b[] = { 1, 2, 4, 8, 16 };
-        for (int i = 0; i < 5; ++i) if (std::abs(b[i] - viewBeats) < 0.01f) viewBox.setSelectedItemIndex(i, dontSendNotification);
-    } else {
-        viewBox.addItemList({ "1 s", "2 s", "4 s", "8 s" }, 1);
-        const float sv[] = { 1, 2, 4, 8 };
-        for (int i = 0; i < 4; ++i) if (std::abs(sv[i] - viewSecs) < 0.01f) viewBox.setSelectedItemIndex(i, dontSendNotification);
+        viewBox.addItemList({ "1/16", "1/8", "1 beat", "2 beats", "1 bar", "2 bars", "4 bars" }, 1);
+        const float b[] = { 0.25f, 0.5f, 1, 2, 4, 8, 16 };
+        for (int i = 0; i < 7; ++i) if (std::abs(b[i] - viewBeats) < 0.001f) viewBox.setSelectedItemIndex(i, dontSendNotification);
+    } else { // short views for fast pitch wobbles and springy hits
+        viewBox.addItemList({ "50 ms", "100 ms", "250 ms", "500 ms", "1 s", "2 s", "4 s", "8 s" }, 1);
+        const float sv[] = { 0.05f, 0.1f, 0.25f, 0.5f, 1, 2, 4, 8 };
+        for (int i = 0; i < 8; ++i) if (std::abs(sv[i] - viewSecs) < 0.001f) viewBox.setSelectedItemIndex(i, dontSendNotification);
     }
     repaint();
 }
 void LaneEditor::commit() { proc.setLanes(lanes); repaint(); }
+
+void LaneEditor::applyShape(int shape)
+{
+    auto& l = lane();
+    const float L = viewLen() * 0.9f;
+    auto v = [this](float n) { return denorm(cur, n); };
+    const float now = l.pts.empty() ? laneInfo(cur).def : l.pts.front().v;
+    l.loop = false; l.loopStart = 0;
+    switch (shape) {
+        case 1: l.pts = { { 0.0f, now } }; break;
+        case 2: l.pts = { { 0.0f, v(0.0f) }, { L, v(1.0f), 0.0f } }; break;
+        case 3: l.pts = { { 0.0f, v(1.0f) }, { L, v(0.0f), 0.0f } }; break;
+        case 4: l.pts = { { 0.0f, v(0.0f) }, { L, v(1.0f), 4.0f }, { L * 1.002f, v(0.0f), 0.0f } }; break;
+        case 5: l.pts = { { 0.0f, v(1.0f) }, { L, v(0.0f), -4.0f } }; break;
+        case 6: { const float st = l.sync ? 0.25f : 0.06f;
+                  l.pts = { { 0.0f, v(1.0f) }, { st * 0.45f, v(1.0f) }, { st * 0.5f, v(0.0f) }, { st * 0.95f, v(0.0f) }, { st, v(1.0f) } };
+                  l.loop = true; break; }
+        case 7: { const float st = l.sync ? 0.5f : 0.125f;
+                  l.pts = { { 0.0f, v(0.5f) }, { st * 0.25f, v(1.0f), -1.5f }, { st * 0.5f, v(0.5f), 1.5f }, { st * 0.75f, v(0.0f), -1.5f }, { st, v(0.5f), 1.5f } };
+                  l.loop = true; break; }
+        default: break;
+    }
+    updateLoopButton(); commit();
+}
 
 float LaneEditor::norm(int li, float v) const
 {
@@ -302,7 +334,7 @@ void LaneEditor::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop(40).reduced(10, 6);
-    for (int i = 0; i < tf::NumLanes; ++i) tabs[i].setBounds(top.removeFromLeft(90).reduced(2, 0));
+    for (int i = 0; i < tf::NumLanes; ++i) tabs[i].setBounds(top.removeFromLeft(74).reduced(2, 0));
     top.removeFromLeft(8);
     loopBtn.setBounds(top.removeFromLeft(56).reduced(2, 1));
     syncBtn.setBounds(top.removeFromLeft(56).reduced(2, 1));
@@ -1203,6 +1235,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     filt->add(knob(ids::filterQ, "Q"), K);
     filt->add(knob(ids::filterGain, "Gain"), K);
     filt->add(knob(ids::combFb, "Comb FB", true), K);
+    filt->add(knob("keyTrack", "Key Track"), K);
 
     auto* amp = mkPanel("AMP", PageMain, 1);
     amp->add(knob(ids::attack, "Attack"), K);
@@ -1254,6 +1287,35 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     tgen->add(*generatePanel, 236);
 
     // ---- FX page
+    // ---- LAYERS page
+    hitSlot = std::make_unique<SampleSlot>(proc, SampleSlot::TransientSample);
+    auto* lnoise = mkPanel("NOISE (IN THE BODY)", PageLayers, 0);
+    lnoise->add(choice("noiseColor", "Colour"), 104);
+    lnoise->add(knob("noiseLevel", "Level"), K);
+    lnoise->add(knob("noiseMorph", "Follow Morph"), K);
+    lnoise->add(knob("noiseBurst", "Burst"), K);
+    lnoise->add(knob("noiseBurstTime", "Burst Time"), K);
+    auto* ltr = mkPanel("TRANSIENT", PageLayers, 0);
+    ltr->addColumn({ &toggle("transOn", "ON"), &choice("transRoute", "Route") }, 104);
+    ltr->add(choice("transType", "Hit"), 112);
+    ltr->add(*hitSlot, 104);
+    ltr->add(knob("transLevel", "Level"), K);
+    ltr->add(knob("transPitch", "Pitch", true), K);
+    ltr->add(knob("transLength", "Length"), K);
+
+    // ---- PLAY page
+    auto* pacid = mkPanel("QUICK FILTER + ACCENT", PagePlay, 0);
+    pacid->add(choice("filterSource", "Filter From"), 96);
+    pacid->add(knob("qeCutoff", "Cutoff"), K);
+    pacid->add(knob("qeEnvMod", "Env Mod"), K);
+    pacid->add(knob("qeDecay", "Decay"), K);
+    pacid->add(knob("acidPing", "Ping"), K);
+    pacid->add(knob("accent", "Accent"), K);
+    pacid->add(knob("accentVel", "Accent At"), K);
+    auto* pbend = mkPanel("PITCH BEND + MOD WHEEL", PagePlay, 0);
+    pbend->add(knob("bendRange", "Bend Range"), K);
+    pbend->add(choice("wheelDest", "Wheel"), 110);
+
     // ---- DRIVE page
     auto* fg2 = mkPanel("GRIT 2", PageDrive, 0);
     fg2->add(choice("grit2Type", "Type"), 112);

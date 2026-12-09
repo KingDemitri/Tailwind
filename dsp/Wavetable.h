@@ -99,6 +99,9 @@ public:
     inline float read(double phase, float morph, float mipF) const
     {
         if (frames == 0) return 0.0f;
+        if (!(morph >= 0.0f)) morph = 0.0f;               // NaN-safe: never index with a bad value
+        if (!(mipF >= 0.0f)) mipF = 0.0f;
+        if (!(phase >= 0.0 && phase < 1.0)) phase = 0.0;
         const float fpos = std::clamp(morph, 0.0f, 1.0f) * (frames - 1);
         const int f0 = (int)fpos;
         const int f1 = std::min(f0 + 1, frames - 1);

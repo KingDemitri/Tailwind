@@ -13,6 +13,7 @@
 #include "Chain.h"
 #include "Grit.h"
 #include "Amp.h"
+#include "Layers.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -27,6 +28,7 @@ struct Comb
     float tick(float x, float delay, float fb)
     {
         const int n = (int)buf.size();
+        if (!(delay >= 1.0f)) delay = 1.0f; // NaN-safe: a bad value must never become an index
         delay = std::clamp(delay, 1.0f, (float)(n - 2));
         float rp = (float)w - delay; if (rp < 0) rp += (float)n;
         int i0 = (int)rp; const float fr = rp - (float)i0;
@@ -60,11 +62,13 @@ struct Crossover
     void reset() { for (auto& f : lp) f.reset(); for (auto& f : hp) f.reset(); }
 };
 
-enum class FilterMode { Off = 0, Peak, Comb, PeakComb, LowPass12, LowPass24, HighPass, BandPass, Notch };
+enum class FilterMode { Off = 0, Peak, Comb, PeakComb, LowPass12, LowPass24, HighPass, BandPass, Notch, Acid };
+enum class NoiseColor { White = 0, Pink, Crackle, Metallic };
+enum class ModWheelDest { Morph = 0, Filter, Grit, PitchDrop, Scene, Off };
 enum class SceneNoteMode { Off = 0, Velocity, RoundRobin, Random };
 enum class AnalogSat { Off = 0, Tape, Transformer };
 
-enum LaneId { LaneDrift = 0, LaneMorph, LaneDrive, LaneFilter, LaneScene, NumLanes };
+enum LaneId { LaneDrift = 0, LaneMorph, LaneDrive, LaneFilter, LaneScene, LaneAmp, NumLanes };
 
 // ---------------- scenes ----------------
 // A scene is the part of the sound that may change between "different basses": the body and its
@@ -124,7 +128,7 @@ struct Params
     float punchSemis = 7.0f, punchTime = 0.04f;   // 808 pitch drop (negative = swoop up): start offset + exp time constant
     Lane  drift { {0, 0} };                        // semitones over the note's life
     float glideTime = 0.06f; bool legato = true; bool punchOnLegato = false;
-    float bendRange = 2.0f;
+    float bendRange = 2.0f;                        // semitones, up to 48
 
     // sub (clean, mono, phase-locked)
     float subLevel = 1.0f; int subOct = 0; float subDrive = 0.0f;
@@ -152,6 +156,24 @@ struct Params
     // amp
     float attack = 0.001f, decay = 2.5f, sustain = 0.6f, release = 0.12f;
     float click = 0.2f, velSens = 0.5f;
+    Lane  ampLane { {0, 1.0f} };                   // volume over the note (whole voice, sub included): reverse swells, gates
+
+    // filter extras: key tracking, the acid ladder's ping, accent, and a quick envelope instead of the FILTER curve
+    float keyTrack = 0.0f;                         // 0..1: the filter (and comb) follow the note, 1 = fully
+    float acidPing = 0.0f;                         // strike the resonant filter at each note start
+    float accent = 0.0f, accentThreshold = 0.8f;   // notes at or above the threshold velocity get the accent
+    bool  quickEnv = false;                        // filter from Cutoff / Env Mod / Decay instead of the FILTER curve
+    float qeCutoff = 300.0f, qeEnvMod = 0.5f, qeDecay = 0.25f;
+
+    // noise inside the body (goes through grit, filter, comb with everything else)
+    float noiseLevel = 0.0f; NoiseColor noiseColor = NoiseColor::White; float noiseMorph = 0.0f;
+    float noiseBurst = 0.0f, noiseBurstTime = 0.03f;
+
+    // transient layer: a one-shot at each note start
+    bool  transOn = false; int transType = 0; float transLevel = 0.5f, transPitch = 0.0f, transDecay = 1.0f; bool transClean = true;
+
+    // play
+    ModWheelDest wheelDest = ModWheelDest::Morph;
 
     // macros (automatable offsets on top of the lanes)
     float motionSpeed = 1.0f, driftAmount = 1.0f, morphOffset = 0.0f, driveAmount = 1.0f, filterOffsetOct = 0.0f;
@@ -194,6 +216,7 @@ struct Params
             case LaneMorph: return morph;
             case LaneDrive: return drive;
             case LaneFilter: return filterHz;
+            case LaneAmp: return ampLane;
             default: return sceneLane;
         }
     }
@@ -265,6 +288,7 @@ public:
         sr = sampleRate;
         for (auto& c : comb) c.init((int)(sr / 15.0f) + 4);
         gritUnitA.prepare(sr); gritUnitB.prepare(sr); ampUnit->prepare(sr);
+        noise.prepare(sr); transient.prepare(sr);
         texture.prepare(sr);
         fxUnit.prepare(sr);
         meterC = std::exp(-1.0f / (0.15f * sr));
@@ -279,6 +303,7 @@ public:
         for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
         gritUnitA.reset(); gritUnitB.reset(); ampUnit->reset();
+        noise.reset(); for (auto& c : ladder) c.fill(0.0f); accentEnv = accentCharge = 0; pingLeft = 0;
         for (auto& x : split) x.reset();
         sideHp.reset();
         texture.reset();
@@ -286,6 +311,7 @@ public:
     }
 
     Texture texture; // public so the plugin can hand it samples / the custom table
+    TransientLayer transient; // public: the plugin hands it the user's one-shot
 
     void setPitchBend(float norm) { bend = std::clamp(norm, -1.0f, 1.0f); }   // -1..1
     void setModWheel(float v)     { modWheel = std::clamp(v, 0.0f, 1.0f); }
@@ -296,6 +322,9 @@ public:
         if (held.size() < held.capacity()) held.push_back(note);
         target = (float)note;
         pickNoteScene(velocity);
+        if (p.accent > 0.0f && velocity >= p.accentThreshold) { // 303-style: accents in a row stack up
+            accentCharge += (1.0f - accentCharge) * 0.5f; accentEnv = 1.0f;
+        } else accentEnv = 0.0f;
         const float v = 1.0f - p.velSens * (1.0f - std::clamp(velocity, 0.0f, 1.0f));
         if (wasHeld && p.legato && active) {
             if (p.punchOnLegato) tPunch = 0;
@@ -344,11 +373,13 @@ public:
         if (std::abs(splitHz - p.splitHz) > 1e-3f) { splitHz = p.splitHz; if (splitHz > 0) for (auto& x : split) x.set(splitHz, sr); }
 
         float lastMorph = uiMorph.load(std::memory_order_relaxed);
+        const float accentC = std::exp(-inv / 0.15f);
+        accentCharge *= std::exp(-(float)n * inv / 0.6f); // the stack drains between accents
         uint32_t blockRan = 0;
 
         for (int s = 0; s < n; ++s) {
             float outL = 0, outR = 0;
-            float tl = 0, tr = 0, lowL = 0, lowR = 0, texDryL = 0, texDryR = 0, A = 0, vca = 0, clk = 0; // top = body + texture
+            float tl = 0, tr = 0, lowL = 0, lowR = 0, texDryL = 0, texDryR = 0, A = 0, vca = 0, clk = 0, transTop = 0; // top = body + texture
             freeT += inv; ++transportSamples;
             const bool wasActive = active;
             if (active) {
@@ -366,7 +397,8 @@ public:
 
                 // ---- scene position (control rate)
                 if ((s & 7) == 0 || snapScene) {
-                    const float tgt = std::clamp(p.sceneLane.eval(laneTime(LaneScene, speed)) + p.sceneMacro + noteSceneOffset, 0.0f, 1.0f);
+                    const float wheelScene = p.wheelDest == ModWheelDest::Scene ? modWheel : 0.0f;
+                    const float tgt = std::clamp(p.sceneLane.eval(laneTime(LaneScene, speed)) + p.sceneMacro + noteSceneOffset + wheelScene, 0.0f, 1.0f);
                     if (snapScene) { scenePos = tgt; snapScene = false; }
                     else scenePos += (tgt - scenePos) * std::min(1.0f, sceneC * 8.0f);
                     const float x = scenePos * (float)(nScenes - 1);
@@ -390,8 +422,9 @@ public:
                     wander += (wanderTarget - wander) * (inv / 0.35f);
                     analogCents = p.analogDrift * (noteDriftCents + 4.0f * wander);
                 }
+                const float wheelDrop = p.wheelDest == ModWheelDest::PitchDrop ? -36.0f * modWheel : 0.0f; // sub drops, up to 3 octaves
                 const float pitch = cur + p.punchSemis * std::exp(-tPunch / std::max(p.punchTime, 1e-4f))
-                                  + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange + analogCents * 0.01f;
+                                  + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange + analogCents * 0.01f + wheelDrop;
                 const float f0 = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);
 
                 // ---- sub
@@ -402,7 +435,8 @@ public:
 
                 // ---- body (unison; centre voice phase-locked to sub; crossfades tables between scenes)
                 const float morphLane = p.morph.eval(laneTime(LaneMorph, speed));
-                const float morph = std::clamp(morphLane + sp[SF_MorphOffset] + modWheel * 0.5f, 0.0f, 1.0f);
+                const float wheelMorph = p.wheelDest == ModWheelDest::Morph ? modWheel * 0.5f : 0.0f;
+                const float morph = std::clamp(morphLane + sp[SF_MorphOffset] + wheelMorph, 0.0f, 1.0f);
                 lastMorph = morph;
                 const float detune = sp[SF_Detune], width = sp[SF_Width];
                 const float mip = WaveTable::mipFor(f0 * std::exp2(detune / 1200.0f), sr);
@@ -422,6 +456,14 @@ public:
                 }
                 const float uNorm = 1.0f / std::sqrt((float)U);
                 tl *= uNorm; tr *= uNorm;
+
+                // ---- noise inside the body (bursts at the note start, level can follow the MORPH curve)
+                if (p.noiseLevel > 0.0f || p.noiseBurst > 0.0f) {
+                    const float lvl = p.noiseLevel * (1.0f - p.noiseMorph + p.noiseMorph * morph)
+                                    + p.noiseBurst * std::exp(-t / std::max(p.noiseBurstTime, 1e-3f));
+                    const float nz = noise.tick((int)p.noiseColor, f0) * lvl;
+                    tl += nz; tr += nz;
+                }
 
                 float lp, bp, hp;
                 const float lowCut = sp[SF_ToneLowCut];
@@ -454,8 +496,13 @@ public:
 
                 // ---- control values the blocks share
                 gritDv = std::clamp(sp[SF_DriveAmount] * p.drive.eval(laneTime(LaneDrive, speed))
-                                    + sp[SF_Bite] * vel * std::exp(-t / std::max(p.biteTime, 1e-4f)), 0.0f, 1.5f);
-                float fhz = p.filterHz.eval(laneTime(LaneFilter, speed)) * std::exp2(sp[SF_FilterOffset]);
+                                    + sp[SF_Bite] * vel * std::exp(-t / std::max(p.biteTime, 1e-4f))
+                                    + (p.wheelDest == ModWheelDest::Grit ? 0.8f * modWheel : 0.0f), 0.0f, 1.5f);
+                float fhz = p.quickEnv ? p.qeCutoff * std::exp2(6.0f * p.qeEnvMod * std::exp(-t / std::max(p.qeDecay, 0.005f)))
+                                       : p.filterHz.eval(laneTime(LaneFilter, speed));
+                fhz *= std::exp2(sp[SF_FilterOffset] + p.keyTrack * (cur - 36.0f) / 12.0f
+                                 + (p.wheelDest == ModWheelDest::Filter ? 3.0f * modWheel : 0.0f)
+                                 + p.accent * accentEnv * (1.2f + 1.8f * accentCharge));
                 if (p.analogDrift > 0.0f) fhz *= 1.0f + 0.12f * p.analogDrift * noteFilterVar;
                 lastFilterHz = std::clamp(fhz, 20.0f, 0.45f * sr);
 
@@ -466,7 +513,14 @@ public:
                     clk = p.click * vel * (std::sin(2 * (float)M_PI * 1500 * t) * std::exp(-t / 0.004f)
                                            + 0.5f * noise * std::exp(-t / 0.0015f));
                 }
-                vca = env * vel;
+                accentEnv *= accentC;
+                const float ampCurve = std::clamp(p.ampLane.eval(laneTime(LaneAmp, speed)), 0.0f, 1.0f);
+                vca = env * vel * ampCurve * (1.0f + 0.5f * p.accent * accentEnv);
+                clk *= ampCurve;
+                if (p.transOn) {
+                    const float hit = transient.tick(p.transType, p.transPitch, p.transDecay) * p.transLevel * vel;
+                    if (p.transClean) clk += hit; else transTop = hit;
+                }
                 outL = vca * (sub * p.subLevel + lowL * A) + clk;
                 outR = vca * (sub * p.subLevel + lowR * A) + clk;
                 t += inv; tPunch += inv;
@@ -482,7 +536,7 @@ public:
             for (int k = 0; k < NumBlocks; ++k) {
                 const int blk = chain[(size_t)k];
                 if (blk == BlkEnv) {
-                    if (wasActive) { tl = vca * A * (tl + texDryL); tr = vca * A * (tr + texDryR); } else tl = tr = 0;
+                    if (wasActive) { tl = vca * A * (tl + texDryL) + transTop; tr = vca * A * (tr + texDryR) + transTop; } else tl = tr = 0;
                     enveloped = true; continue;
                 }
                 if (!enveloped && !wasActive) continue;
@@ -523,6 +577,15 @@ public:
             if (!(blockRan >> b & 1u)) blockLevel[(size_t)b] *= std::pow(meterC, (float)n); // fall back when a block is skipped
             uiBlockLevel[(size_t)b].store(blockLevel[(size_t)b], std::memory_order_relaxed);
         }
+        // a non-finite value anywhere (an extreme automation combination) would stick in the filters: clear them
+        bool finite = true;
+        for (int i = 0; i < n; ++i) if (!std::isfinite(L[i]) || !std::isfinite(R[i])) { finite = false; break; }
+        if (!finite) {
+            for (int i = 0; i < n; ++i) L[i] = R[i] = 0.0f;
+            const bool wasOn = active; const auto st = stage; const float e = env;
+            reset();
+            active = wasOn; stage = st; env = std::isfinite(e) ? e : 0.0f;
+        }
         uiNoteTime.store(active ? t * speed : -1.0f, std::memory_order_relaxed);
         for (int i = 0; i < NumLanes; ++i) uiLaneTime[(size_t)i].store(active ? laneTime(i, speed) : -1.0f, std::memory_order_relaxed);
         uiMorph.store(lastMorph, std::memory_order_relaxed);
@@ -547,6 +610,26 @@ private:
     {
         const float d = std::clamp(sp[SF_Grit2Drive], 0.0f, 1.5f);
         gritUnitB.process(tl, tr, p.grit2Type, p.grit2Type, 0.0f, d, p.grit2Tone, p.grit2Mix, p.hq);
+    }
+
+    // acid: a four-pole ladder that saturates inside its feedback loop. Resonance thins the bass and squelches;
+    // near the top it sings on its own, and a ping strikes it at each note start.
+    void acidLadder(float& tl, float& tr, float fhz)
+    {
+        const float g = std::tan((float)M_PI * std::min(fhz, 0.42f * sr) / sr), G = g / (1.0f + g);
+        const float k = std::clamp((sp[SF_FilterQ] - 0.5f) / 12.0f, 0.0f, 1.0f) * 3.95f;
+        float ping = 0.0f;
+        if (pingLeft > 0) { ping = p.acidPing * 2.0f * (float)pingLeft / (0.002f * sr); --pingLeft; }
+        for (int c = 0; c < 2; ++c) {
+            auto& st = ladder[(size_t)c];
+            float& x = c == 0 ? tl : tr;
+            const float S = (G * G * G * st[0] + G * G * st[1] + G * st[2] + st[3]) / (1.0f + g);
+            float u = (x * (1.0f + 0.3f * k) + ping - k * std::tanh(S)) / (1.0f + k * G * G * G * G);
+            u = std::tanh(u);
+            float y = u;
+            for (int i = 0; i < 4; ++i) { const float v = (y - st[(size_t)i]) * G; const float o = v + st[(size_t)i]; st[(size_t)i] = o + v; y = o; }
+            x = y;
+        }
     }
 
     void motionFilter(float& tl, float& tr, int s)
@@ -578,10 +661,11 @@ private:
                     case FilterMode::HighPass:  x = hp; break;
                     case FilterMode::BandPass:  x = pk[(size_t)c].k * bp; break;
                     case FilterMode::Notch:     x = x - pk[(size_t)c].k * bp; break;
-                    case FilterMode::Off: case FilterMode::Peak: case FilterMode::Comb: case FilterMode::PeakComb: break;
+                    case FilterMode::Off: case FilterMode::Peak: case FilterMode::Comb: case FilterMode::PeakComb: case FilterMode::Acid: break;
                 }
             }
         }
+        if (fmode == FilterMode::Acid) acidLadder(tl, tr, fhz);
         if (fmode == FilterMode::Comb || fmode == FilterMode::PeakComb) {
             const float fb = sp[SF_CombFb];
             const float d = sr / std::max(fhz, 20.0f);
@@ -666,6 +750,8 @@ private:
             snapScene = true; // a note from silence starts on its scene; no morph sweep in from the last one
         } else if (p.glideTime <= 0) cur = target;
         texture.noteStart(silent);
+        if (p.transOn) transient.trigger();
+        if (p.acidPing > 0.0f) pingLeft = (int)(0.002f * sr);
         if (p.analogDrift > 0.0f) { noteDriftCents = 8.0f * randBipolar(); noteFilterVar = randBipolar(); }
         t = 0; tPunch = 0; stage = Stage::Attack; active = true;
     }
@@ -691,6 +777,8 @@ private: std::array<Crossover, 2> split; SVF sideHp;
     bool snapScene = true, phaseResetPending = false;
     TextureParams texNow {};
     Fx fxUnit; float lastFilterHz = 400.0f;
+    BodyNoise noise;
+    std::array<std::array<float, 4>, 2> ladder {}; float accentEnv = 0, accentCharge = 0; int pingLeft = 0;
     float gritDv = 0; ChainOrder chain = defaultChain(); int chainCode = 0; bool chainDirty = true;
     std::array<float, NumBlocks> blockLevel {}; float meterC = 0.999f;
     // analog state
@@ -713,7 +801,7 @@ inline float measureSceneLevel(const Params& base, const ScenePatch& scene, floa
     Engine e; giveAssets(e, assets);
     e.p = base;
     applyPatch(scene, e.p);
-    e.p.sceneCount = 1; e.p.subLevel = 0; e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.outGain = 1;
+    e.p.sceneCount = 1; e.p.subLevel = 0; e.p.click = 0; e.p.glue = 0; e.p.monoBelow = 0; e.p.outGain = 1; e.p.transOn = false;
     e.p.attack = 0.001f; e.p.sustain = 1; e.p.decay = 1;
     e.p.fx.spaceMix = 0; e.p.fx.chorusMix = 0; e.p.fx.phaserMode = PhaserMode::Off;
     e.prepare(sr);
@@ -734,7 +822,7 @@ inline float measureSceneLevel(const Params& base, const ScenePatch& scene, floa
 // RMS of the whole voice minus the sub/click/glue (used to balance the texture against the body)
 inline float measureVoiceRms(Params p, float sr = 48000.0f, const EngineAssets& assets = {}, float seconds = 0.6f)
 {
-    p.sceneCount = 1; p.subLevel = 0; p.click = 0; p.glue = 0; p.monoBelow = 0; p.outGain = 1;
+    p.sceneCount = 1; p.subLevel = 0; p.click = 0; p.glue = 0; p.monoBelow = 0; p.outGain = 1; p.transOn = false;
     p.attack = 0.001f; p.sustain = 1; p.decay = 1;
     p.fx.spaceMix = 0; p.fx.chorusMix = 0; p.fx.phaserMode = PhaserMode::Off; // measure the voice, not the room
     Engine e; giveAssets(e, assets); e.p = p; e.prepare(sr); e.setTransport(120.0, false, 0.0); e.noteOn(36, 1.0f);

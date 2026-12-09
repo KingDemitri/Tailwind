@@ -6,7 +6,7 @@ const juce::Colour bg { 0xff0f1013 }, panel { 0xff17191e }, panelHi { 0xff1d2026
     text { 0xffe9e6e1 }, dim { 0xff8b909a }, accent { 0xffff7a2f }, track { 0xff2b2f37 };
 inline juce::Colour lane(int i)
 {
-    static const juce::Colour c[] = { juce::Colour(0xffffb03a), juce::Colour(0xff3fd5c5), juce::Colour(0xffff5a5a), juce::Colour(0xff9b86ff), juce::Colour(0xff7ad66b) };
+    static const juce::Colour c[] = { juce::Colour(0xffffb03a), juce::Colour(0xff3fd5c5), juce::Colour(0xffff5a5a), juce::Colour(0xff9b86ff), juce::Colour(0xff7ad66b), juce::Colour(0xffe9e6e1) };
     return c[i];
 }
 inline juce::Font font(float h, bool bold = false) { return juce::Font(juce::FontOptions(h, bold ? juce::Font::bold : juce::Font::plain)); }
@@ -99,7 +99,12 @@ private:
     float viewLen() const { return lane().sync ? viewBeats : viewSecs; }
     float toX(float t) const { return graph.getX() + t / viewLen() * graph.getWidth(); }
     float fromX(float x) const { return (x - graph.getX()) / graph.getWidth() * viewLen(); }
-    float snap(float t, const juce::MouseEvent& e) const { return lane().sync && !e.mods.isShiftDown() ? std::round(t * 4.0f) / 4.0f : t; }
+    float snap(float t, const juce::MouseEvent& e) const
+    {
+        if (!lane().sync || e.mods.isShiftDown()) return t;
+        const float step = viewBeats <= 1.0f ? viewBeats / 8.0f : 0.25f; // finer grid in the short views
+        return std::round(t / step) * step;
+    }
     float toY(int li, float v) const { return graph.getBottom() - norm(li, v) * graph.getHeight(); }
     float fromY(int li, float y) const { return denorm(li, (graph.getBottom() - y) / graph.getHeight()); }
     juce::Point<float> handlePos(int i) const;
@@ -109,6 +114,9 @@ private:
     const tf::Lane& lane() const { return lanes[(size_t)cur]; }
     void refreshViewBox();
     void updateModeButtons();
+public:
+    void applyShape(int shape); // 1 flat, 2 rise, 3 fall, 4 reverse swell, 5 decay, 6 gate, 7 wobble
+private:
     void commit();
     void selectLane(int i);
     void updateLoopButton();
@@ -297,7 +305,7 @@ public:
 private:
     std::array<std::array<std::vector<Panel*>, 2>, NumPages> pageRows; // two rows of panels per page
     juce::TextButton pageBtn[NumPages];
-    std::unique_ptr<SampleSlot> sampleSlot, cabSlot;
+    std::unique_ptr<SampleSlot> sampleSlot, cabSlot, hitSlot;
     std::unique_ptr<GeneratePanel> generatePanel;
     void showPage(int page);
     void jumpTo(int block);

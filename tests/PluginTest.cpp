@@ -252,6 +252,88 @@ int main(int argc, char** argv)
         irf.deleteFile();
     }
 
+    // 20) acid, key track, accent, AMP curve, noise, transient, bend, wheel
+    {
+        auto eng = [](std::function<void(tf::Params&)> setup) {
+            auto e = std::make_unique<tf::Engine>(); e->prepare(48000); e->setTransport(120, false, 0);
+            auto& q = e->p; q.subLevel = 0; q.click = 0; q.glue = 0; q.monoBelow = 0; q.punchSemis = 0; q.sustain = 1; q.bite = 0;
+            q.drive = tf::Lane{ { 0, 0.0f } }; q.unison = 1; q.toneLowCut = 20;
+            setup(q); return e;
+        };
+        auto play = [](tf::Engine& e, int note, float vel, double secs) {
+            e.noteOn(note, vel); std::vector<float> L((size_t)(48000 * secs)), R(L.size());
+            e.process(L.data(), R.data(), (int)L.size()); e.noteOff(note); return L;
+        };
+        auto spec = [](const std::vector<float>& x, size_t from) {
+            std::vector<std::complex<double>> b(16384);
+            for (size_t i = 0; i < b.size(); ++i) b[i] = from + i < x.size() ? x[from + i] * (0.5 - 0.5 * std::cos(2 * M_PI * (double)i / 16383)) : 0.0;
+            tf::fft(b, false); return b;
+        };
+        auto bandDb = [&](const std::vector<float>& x, size_t from, double lo, double hi) {
+            auto b = spec(x, from); double acc = 1e-20;
+            for (size_t k = 1; k < b.size() / 2; ++k) { const double hz = (double)k * 48000 / 16384; if (hz >= lo && hz < hi) acc += std::norm(b[k]); }
+            return 10 * std::log10(acc);
+        };
+        // acid: high resonance makes a peak at the cutoff and thins the bass
+        auto acid = [&](float q) { auto e = eng([q](tf::Params& p) { p.filterMode = tf::FilterMode::Acid; p.filterHz = tf::Lane{ { 0, 800 } }; p.filterQ = q; p.table = 6; p.morph = tf::Lane{ { 0, 1.0f } }; });
+                                   return play(*e, 36, 1, 0.6); };
+        const auto a0 = acid(0.5f), a1 = acid(11.0f);
+        const double peakGain = (bandDb(a1, 9600, 700, 900) - bandDb(a1, 9600, 60, 140)) - (bandDb(a0, 9600, 700, 900) - bandDb(a0, 9600, 60, 140));
+        std::printf("acid: resonance lifts the cutoff band %.1f dB relative to the bass\n", peakGain);
+        CHECK(peakGain > 12, "acid resonance has no squelch");
+        // key track: filter follows the note
+        auto kt = [&](float track, int note) { auto e = eng([track](tf::Params& p) { p.filterMode = tf::FilterMode::LowPass24; p.filterHz = tf::Lane{ { 0, 300 } };
+                                   p.filterQ = 0.7f; p.keyTrack = track; p.table = 6; p.morph = tf::Lane{ { 0, 1.0f } }; }); return play(*e, note, 1, 0.5); };
+        const double off = bandDb(kt(0, 60), 4800, 1000, 4000) - bandDb(kt(0, 36), 4800, 1000, 4000);
+        const double on = bandDb(kt(1, 60), 4800, 1000, 4000) - bandDb(kt(1, 36), 4800, 1000, 4000);
+        std::printf("key track: two octaves up gives %+.1f dB of highs without, %+.1f dB with key track\n", off, on);
+        CHECK(on > off + 10, "key track does not open the filter for higher notes");
+        // accent: a high-velocity note is brighter
+        auto acc = [&](float vel) { auto e = eng([](tf::Params& p) { p.filterMode = tf::FilterMode::Acid; p.filterHz = tf::Lane{ { 0, 400 } }; p.filterQ = 6;
+                                   p.accent = 1; p.accentThreshold = 0.8f; p.velSens = 0; p.table = 6; p.morph = tf::Lane{ { 0, 1.0f } }; }); return play(*e, 36, vel, 0.3); };
+        const double accDiff = bandDb(acc(1.0f), 0, 1500, 6000) - bandDb(acc(0.6f), 0, 1500, 6000);
+        std::printf("accent: accented note %+.1f dB brighter\n", accDiff);
+        CHECK(accDiff > 6, "accent does not open the filter");
+        // AMP curve: a reverse swell is quiet at the start and loud at the end
+        {
+            auto e = eng([](tf::Params& p) { p.ampLane = tf::Lane{ { 0, 0.0f }, { 0.5f, 1.0f, 4.0f } }; p.subLevel = 1; });
+            const auto x = play(*e, 36, 1, 0.5);
+            double early = 0, late = 0; for (size_t i = 0; i < 4800; ++i) { early += x[i + 2400] * x[i + 2400]; late += x[i + 18000] * x[i + 18000]; }
+            std::printf("AMP curve reverse swell: %.1f dB louder at the end\n", 10 * std::log10(late / std::max(early, 1e-12)));
+            CHECK(late > early * 30, "AMP curve does not shape the volume");
+        }
+        // metallic noise through a key-tracked comb: pitched
+        {
+            auto e = eng([](tf::Params& p) { p.toneLevel = 0.001f; p.noiseLevel = 1; p.noiseColor = tf::NoiseColor::White; p.filterMode = tf::FilterMode::Comb;
+                                             p.combFb = 0.9f; p.filterHz = tf::Lane{ { 0, 65.4f } }; p.keyTrack = 1; });
+            const auto x = play(*e, 48, 1, 0.6); // comb at C2 * 2^(12/12) = 130.8 Hz
+            auto b = spec(x, 9600); double best = 0, bestHz = 0;
+            for (size_t k = 20; k < 400; ++k) if (std::norm(b[k]) > best) { best = std::norm(b[k]); bestHz = (double)k * 48000 / 16384; }
+            std::printf("noise through the key-tracked comb peaks at %.0f Hz (note C3 = 130.8)\n", bestHz);
+            CHECK(std::abs(bestHz - 130.8) < 8 || std::abs(bestHz - 261.6) < 8, "pitched noise is not at the note");
+        }
+        // transient: there is a hit at the note start, then it's gone
+        {
+            auto e = eng([](tf::Params& p) { p.toneLevel = 0; p.transOn = true; p.transType = 0; p.transLevel = 1; });
+            const auto x = play(*e, 36, 1, 0.6);
+            float early = 0, late = 0; for (size_t i = 0; i < 2400; ++i) early = std::max(early, std::abs(x[i])); for (size_t i = 24000; i < x.size(); ++i) late = std::max(late, std::abs(x[i]));
+            CHECK(early > 0.2f && late < 0.01f, "transient layer missing or not a one-shot");
+        }
+        // pitch bend range and mod-wheel pitch drop
+        {
+            auto pitchOf = [&](float bendNorm, float bendRange, float wheel) {
+                auto e = eng([bendRange](tf::Params& p) { p.toneLevel = 0; p.subLevel = 1; p.bendRange = bendRange; p.wheelDest = tf::ModWheelDest::PitchDrop; });
+                e->setPitchBend(bendNorm); e->setModWheel(wheel);
+                const auto x = play(*e, 48, 1, 0.5); int zc = 0; for (size_t i = 4801; i < x.size(); ++i) if (x[i - 1] < 0 && x[i] >= 0) ++zc;
+                return zc / ((x.size() - 4801) / 48000.0);
+            };
+            const double up = pitchOf(1, 24, 0), drop = pitchOf(0, 2, 1);
+            std::printf("bend +24 st: %.0f Hz (C5 523); wheel drop 3 oct: %.1f Hz (C0 16.4)\n", up, drop);
+            CHECK(std::abs(up - 523.3) < 8, "bend range not applied");
+            CHECK(std::abs(drop - 16.35) < 2, "mod wheel pitch drop not applied");
+        }
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;

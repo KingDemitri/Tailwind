@@ -206,11 +206,12 @@ private:
     static constexpr int TrimSteps = 11;
     using TrimTable = std::array<std::array<float, TrimSteps>, NumAmpTypes>;
     bool calibrating = false;
-    float trimFor(AmpType t, float g) const
+    float trimFor(AmpType t, float v) const
     {
         if (calibrating) return 1.0f;
         const auto& tab = trimTable();
-        const float x = std::clamp(g, 0.0f, 1.0f) * 10.0f;
+        if (!(v >= 0.0f)) return 1.0f; // NaN-safe
+        const float x = std::clamp(v, 0.0f, 1.0f) * 10.0f;
         const int i = std::min((int)x, TrimSteps - 2); const float f = x - (float)i;
         return tab[(size_t)t][(size_t)i] + (tab[(size_t)t][(size_t)i + 1] - tab[(size_t)t][(size_t)i]) * f;
     }

@@ -178,6 +178,7 @@ juce::ValueTree TailformProcessor::stateTree(bool withBlobs)
     state.removeChild(state.getChildWithName("TEXSAMPLE"), nullptr);
     state.removeChild(state.getChildWithName("CUSTOMTABLE"), nullptr);
     state.removeChild(state.getChildWithName("CABIR"), nullptr);
+    state.removeChild(state.getChildWithName("HITSAMPLE"), nullptr);
     if (!withBlobs) return state;
     if (texSample != nullptr) {
         juce::MemoryOutputStream raw;
@@ -192,6 +193,19 @@ juce::ValueTree TailformProcessor::stateTree(bool withBlobs)
         ts.setProperty("length", (int)texSample->data.size(), nullptr);
         ts.setProperty("data", raw.getMemoryBlock().toBase64Encoding(), nullptr);
         state.appendChild(ts, nullptr);
+    }
+    if (hitSample != nullptr) {
+        juce::MemoryOutputStream raw;
+        {
+            juce::GZIPCompressorOutputStream gz(raw, 9);
+            for (float v : hitSample->data) gz.writeShort((short)juce::jlimit(-32767, 32767, juce::roundToInt(v * 32767.0f)));
+        }
+        juce::ValueTree hs("HITSAMPLE");
+        hs.setProperty("name", transientName, nullptr);
+        hs.setProperty("rate", hitSample->rate, nullptr);
+        hs.setProperty("length", (int)hitSample->data.size(), nullptr);
+        hs.setProperty("data", raw.getMemoryBlock().toBase64Encoding(), nullptr);
+        state.appendChild(hs, nullptr);
     }
     if (cabIRData != nullptr) {
         juce::MemoryOutputStream raw;
@@ -232,6 +246,7 @@ void TailformProcessor::applyStateTree(juce::ValueTree tree)
     tree.removeChild(tree.getChildWithName("LANES"), nullptr);
     tree.removeChild(tree.getChildWithName("CUSTOMTABLE"), nullptr);
     tree.removeChild(tree.getChildWithName("CABIR"), nullptr);
+    tree.removeChild(tree.getChildWithName("HITSAMPLE"), nullptr);
     tree.removeChild(tree.getChildWithName("SCENES"), nullptr);
     apvts.replaceState(tree);
     scenesFromTree(scenesTree); // after the knobs hold the saved edit scene
@@ -274,6 +289,19 @@ void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
                 setTextureSample(smp, ts.getProperty("name").toString());
             }
         }
+        if (auto hs = tree.getChildWithName("HITSAMPLE"); hs.isValid()) {
+            juce::MemoryBlock packed;
+            const int n = hs.getProperty("length", 0);
+            if (n > 0 && packed.fromBase64Encoding(hs.getProperty("data").toString())) {
+                juce::MemoryInputStream in(packed, false);
+                juce::GZIPDecompressorInputStream gz(in);
+                auto smp = std::make_shared<tf::TexSample>();
+                smp->data.resize((size_t)n);
+                for (auto& v : smp->data) v = (float)gz.readShort() / 32767.0f;
+                smp->rate = (float)hs.getProperty("rate", 44100.0f);
+                setHitSample(smp, hs.getProperty("name").toString());
+            }
+        }
         if (auto cb = tree.getChildWithName("CABIR"); cb.isValid()) {
             juce::MemoryBlock raw;
             if (raw.fromBase64Encoding(cb.getProperty("data").toString()) && raw.getSize() >= sizeof(float)) {
@@ -294,7 +322,7 @@ uint64_t TailformProcessor::fullHash() const
 {
     uint64_t h = sceneHash();
     auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-    mix((uint64_t)(uintptr_t)customTable.get()); mix((uint64_t)(uintptr_t)texSample.get()); mix((uint64_t)(uintptr_t)cabIRData.get());
+    mix((uint64_t)(uintptr_t)customTable.get()); mix((uint64_t)(uintptr_t)texSample.get()); mix((uint64_t)(uintptr_t)cabIRData.get()); mix((uint64_t)(uintptr_t)hitSample.get());
     mix((uint64_t)presetName.hashCode64());
     return h;
 }
@@ -310,6 +338,7 @@ TailformProcessor::Snapshot TailformProcessor::makeSnapshot()
     s.table = customTable; s.frames = customFrames; s.tableName = customName;
     s.sample = texSample; s.sampleName = textureSampleName;
     s.cab = cabIRData; s.cabName = cabIRName;
+    s.hit = hitSample; s.hitName = transientName;
     return s;
 }
 
@@ -322,6 +351,7 @@ void TailformProcessor::applySnapshot(const Snapshot& s)
     if (s.table != customTable) setCustomShared(s.table, s.frames, s.tableName);
     if (s.sample != texSample) setTextureSample(s.sample, s.sampleName);
     if (s.cab != cabIRData) setCabIR(s.cab, s.cabName);
+    if (s.hit != hitSample) setHitSample(s.hit, s.hitName);
     applyStateTree(tree);
     baselineHash = pendingHash = fullHash(); pendingTicks = 0; userTouched = false;
 }
@@ -704,10 +734,39 @@ bool TailformProcessor::loadCabIR(const juce::File& f, juce::String& message)
 }
 
 // ---------------- transient layer ----------------
+void TailformProcessor::setHitSample(std::shared_ptr<tf::TexSample> smp, const juce::String& name)
+{
+    if (hitSample) retiredSamples.push_back(hitSample);
+    while (retiredSamples.size() > 6) retiredSamples.erase(retiredSamples.begin()); // long unused by the audio thread
+    hitSample = std::move(smp);
+    transientName = hitSample ? name : juce::String();
+    eng.transient.userSample.store(hitSample.get(), std::memory_order_release);
+}
+
 bool TailformProcessor::loadTransientSample(const juce::File& f, juce::String& message)
 {
-    message = "not available yet: " + f.getFileName();
-    return false;
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(f));
+    if (r == nullptr) { message = "Couldn't read " + f.getFileName(); return false; }
+    const int len = (int)std::min<juce::int64>(r->lengthInSamples, (juce::int64)(r->sampleRate * 2.0)); // a one-shot: 2 s max
+    if (len < 16) { message = f.getFileName() + " is too short"; return false; }
+    juce::AudioBuffer<float> buf((int)r->numChannels, len);
+    r->read(&buf, 0, len, 0, true, true);
+    auto smp = std::make_shared<tf::TexSample>();
+    smp->data.assign((size_t)len, 0.0f);
+    for (int c = 0; c < buf.getNumChannels(); ++c)
+        for (int i = 0; i < len; ++i) smp->data[(size_t)i] += buf.getSample(c, i) / (float)buf.getNumChannels();
+    float pk = 0; for (float v : smp->data) pk = std::max(pk, std::abs(v));
+    if (pk < 1e-5f) { message = f.getFileName() + " is silent"; return false; }
+    for (auto& v : smp->data) v *= 0.9f / pk;
+    smp->rate = (float)r->sampleRate;
+    captureIfChanged(true);
+    setHitSample(smp, f.getFileNameWithoutExtension());
+    setParam("transType", (float)tf::NumBuiltinTransients);
+    setParam("transOn", 1.0f);
+    message = f.getFileName();
+    ++stateVersion;
+    return true;
 }
 
 // ---------------- texture layer ----------------

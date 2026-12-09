@@ -15,6 +15,7 @@ inline const LaneInfo& laneInfo(int i)
         { "GRIT",     0.0f,  1.0f,  0.2f, false, "" },
         { "FILTER",  20.0f, 5000.0f, 400.0f, true, "Hz" },
         { "SCENE",    0.0f,  1.0f,  0.0f, false, "" },
+        { "AMP",      0.0f,  1.0f,  1.0f, false, "" },
     };
     return info[i];
 }
@@ -126,6 +127,7 @@ private:
         std::shared_ptr<tf::WaveTable> table; std::shared_ptr<const std::vector<std::vector<float>>> frames; juce::String tableName;
         std::shared_ptr<tf::TexSample> sample; juce::String sampleName;
         std::shared_ptr<const CabIRData> cab; juce::String cabName;
+        std::shared_ptr<tf::TexSample> hit; juce::String hitName;
     };
     Snapshot makeSnapshot();
     void applySnapshot(const Snapshot& s);
@@ -168,7 +170,8 @@ private:
     void setTextureSample(std::shared_ptr<tf::TexSample> s, const juce::String& name);
     void setTextureLevelByEar(float belowBodyDb);
     void setParam(const juce::String& id, float value);
-    std::shared_ptr<tf::TexSample> texSample;
+    std::shared_ptr<tf::TexSample> texSample, hitSample;
+    void setHitSample(std::shared_ptr<tf::TexSample> s, const juce::String& name);
     std::vector<std::shared_ptr<tf::TexSample>> retiredSamples;
     juce::Random random;
 

@@ -79,6 +79,35 @@ inline const std::vector<ExtraParam>& extraParams()
         fl("cabMix", "Cabinet Mix", 0, 1, 1, 0, "", [](const P& p) { return p.amp.cabMix; }, [](P& p, float x) { p.amp.cabMix = x; });
         fl("gateThresh", "Gate Threshold", -90, 0, -90, -40, "dB", [](const P& p) { return p.amp.gateDb; }, [](P& p, float x) { p.amp.gateDb = x; });
         fl("gateRelease", "Gate Release", 5, 500, 80, 80, "ms", [](const P& p) { return p.amp.gateRelease * 1000.0f; }, [](P& p, float x) { p.amp.gateRelease = x * 0.001f; });
+        // ---- filter extras + acid
+        fl("keyTrack", "Key Track", 0, 1, 0, 0, "", [](const P& p) { return p.keyTrack; }, [](P& p, float x) { p.keyTrack = x; });
+        fl("acidPing", "Filter Ping", 0, 1, 0, 0, "", [](const P& p) { return p.acidPing; }, [](P& p, float x) { p.acidPing = x; });
+        fl("accent", "Accent", 0, 1, 0, 0, "", [](const P& p) { return p.accent; }, [](P& p, float x) { p.accent = x; });
+        v.push_back({ ExtraParam::Int, "accentVel", "Accent Velocity", 1, 127, 100, 0, "vel", {}, true,
+                      [](const P& p) { return std::round(p.accentThreshold * 127.0f); }, [](P& p, float x) { p.accentThreshold = x / 127.0f; } });
+        ch("filterSource", "Filter Source", { "Curve", "Quick" }, 0, [](const P& p) { return p.quickEnv ? 1.0f : 0.0f; }, [](P& p, float x) { p.quickEnv = x > 0.5f; });
+        fl("qeCutoff", "Quick Cutoff", 20, 5000, 300, 400, "Hz", [](const P& p) { return p.qeCutoff; }, [](P& p, float x) { p.qeCutoff = x; });
+        fl("qeEnvMod", "Quick Env Mod", 0, 1, 0.5f, 0, "", [](const P& p) { return p.qeEnvMod; }, [](P& p, float x) { p.qeEnvMod = x; });
+        fl("qeDecay", "Quick Decay", 5, 2000, 250, 250, "ms", [](const P& p) { return p.qeDecay * 1000.0f; }, [](P& p, float x) { p.qeDecay = x * 0.001f; });
+        // ---- noise in the body
+        fl("noiseLevel", "Noise Level", 0, 1, 0, 0, "", [](const P& p) { return p.noiseLevel; }, [](P& p, float x) { p.noiseLevel = x; });
+        ch("noiseColor", "Noise Colour", { "White", "Pink", "Crackle", "Metallic" }, 0, [](const P& p) { return (float)(int)p.noiseColor; }, [](P& p, float x) { p.noiseColor = (tf::NoiseColor)(int)std::lround(x); });
+        fl("noiseMorph", "Noise Follows Morph", 0, 1, 0, 0, "", [](const P& p) { return p.noiseMorph; }, [](P& p, float x) { p.noiseMorph = x; });
+        fl("noiseBurst", "Noise Burst", 0, 1, 0, 0, "", [](const P& p) { return p.noiseBurst; }, [](P& p, float x) { p.noiseBurst = x; });
+        fl("noiseBurstTime", "Noise Burst Time", 2, 300, 30, 40, "ms", [](const P& p) { return p.noiseBurstTime * 1000.0f; }, [](P& p, float x) { p.noiseBurstTime = x * 0.001f; });
+        // ---- transient layer
+        bo("transOn", "Transient On", false, [](const P& p) { return p.transOn ? 1.0f : 0.0f; }, [](P& p, float x) { p.transOn = x > 0.5f; });
+        ch("transType", "Transient", { "Punch", "Click", "Snap", "Thump", "Tick", "Hard Punch", "Your sample" }, 0,
+           [](const P& p) { return (float)p.transType; }, [](P& p, float x) { p.transType = (int)std::lround(x); });
+        fl("transLevel", "Transient Level", 0, 1, 0.5f, 0, "", [](const P& p) { return p.transLevel; }, [](P& p, float x) { p.transLevel = x; });
+        fl("transPitch", "Transient Pitch", -24, 24, 0, 0, "st", [](const P& p) { return p.transPitch; }, [](P& p, float x) { p.transPitch = x; });
+        fl("transLength", "Transient Length", 0.05f, 1, 1, 0, "", [](const P& p) { return p.transDecay; }, [](P& p, float x) { p.transDecay = x; });
+        ch("transRoute", "Transient Route", { "Clean", "Through FX" }, 0, [](const P& p) { return p.transClean ? 0.0f : 1.0f; }, [](P& p, float x) { p.transClean = x < 0.5f; });
+        // ---- play
+        v.push_back({ ExtraParam::Int, "bendRange", "Pitch Bend Range", 0, 48, 2, 0, "st", {}, true,
+                      [](const P& p) { return p.bendRange; }, [](P& p, float x) { p.bendRange = x; } });
+        ch("wheelDest", "Mod Wheel", { "Morph", "Filter", "Grit", "Pitch drop", "Scene", "Off" }, 0,
+           [](const P& p) { return (float)(int)p.wheelDest; }, [](P& p, float x) { p.wheelDest = (tf::ModWheelDest)(int)std::lround(x); });
         ch("quality", "Quality", { "Normal", "HQ (4x)" }, 0, [](const P& p) { return p.hq ? 1.0f : 0.0f; }, [](P& p, float x) { p.hq = x > 0.5f; });
 
         // processing order (one integer per order) + each block's on/off dot
@@ -153,7 +182,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     fl(ids::bite, "Bite", 0, 1, 0.5f);
     fl(ids::biteTime, "Bite Time", 5, 400, 30, 60, "ms");
 
-    ch(ids::filterMode, "Filter Mode", { "Off", "Peak", "Comb", "Peak+Comb", "Low-pass 12", "Low-pass 24", "High-pass", "Band-pass", "Notch" }, 1);
+    ch(ids::filterMode, "Filter Mode", { "Off", "Peak", "Comb", "Peak+Comb", "Low-pass 12", "Low-pass 24", "High-pass", "Band-pass", "Notch", "Acid" }, 1);
     fl(ids::filterQ, "Filter Q", 0.5f, 20, 5, 4);
     fl(ids::filterGain, "Filter Gain", 0, 6, 2);
     fl(ids::combFb, "Comb Feedback", -0.95f, 0.95f, 0.6f);
@@ -247,7 +276,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             case ExtraParam::Bool: bo(e.id, e.name, e.def > 0.5f); break;
             case ExtraParam::Int:
                 l.add(std::make_unique<AudioParameterInt>(ParameterID { e.id, 1 }, e.name, (int)e.lo, (int)e.hi, (int)e.def,
-                                                          AudioParameterIntAttributes().withAutomatable(e.automatable)));
+                                                          AudioParameterIntAttributes().withAutomatable(e.automatable).withLabel(e.unit)));
                 break;
         }
     }

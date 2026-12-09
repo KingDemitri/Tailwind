@@ -78,6 +78,7 @@ struct DelayLine
     float read(float delay) const // fractional, delay in samples (>= 1)
     {
         const int n = (int)buf.size();
+        if (!(delay >= 1.0f)) delay = 1.0f; // NaN-safe
         delay = std::clamp(delay, 1.0f, (float)(n - 2));
         float rp = (float)w - delay; while (rp < 0) rp += (float)n;
         int i0 = (int)rp; const float fr = rp - (float)i0;

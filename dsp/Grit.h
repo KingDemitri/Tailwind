@@ -190,11 +190,12 @@ private:
     static constexpr int TrimSteps = 16; // drive 0, 0.1 .. 1.5
     using TrimTable = std::array<std::array<float, TrimSteps>, NumGritTypes>;
     bool calibrating = false;
-    float trimFor(GritType t, float dv) const
+    float trimFor(GritType t, float v) const
     {
         if (calibrating) return 1.0f;
         const auto& tab = trimTable();
-        const float x = std::clamp(dv, 0.0f, 1.5f) * 10.0f;
+        if (!(v >= 0.0f)) return 1.0f; // NaN-safe
+        const float x = std::clamp(v, 0.0f, 1.5f) * 10.0f;
         const int i = std::min((int)x, TrimSteps - 2); const float f = x - (float)i;
         const auto& row = tab[(size_t)t];
         return row[(size_t)i] + (row[(size_t)i + 1] - row[(size_t)i]) * f;
