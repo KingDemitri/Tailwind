@@ -16,9 +16,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
-            libxext-dev libxrender-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev xvfb openbox unzip
+            libxext-dev libxrender-dev libxcomposite-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev xvfb openbox unzip gdb
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAILFORM_BUILD_TESTS=ON
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTAILFORM_BUILD_TESTS=ON -DCMAKE_CXX_FLAGS="-g" 
       - name: Build test app + VST3
         run: cmake --build build --target TailformTest Tailform_VST3 -j4
       - name: Run tests
@@ -31,7 +31,8 @@ jobs:
           unzip -o -q pv.zip && chmod +x pluginval
           for seed in 1 42 9001; do
             echo "=== seed $seed"
-            xvfb-run -a sh -c "openbox & sleep 1; ./pluginval --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 900000 --validate build/Tailform_artefacts/Release/VST3/Tailform.vst3" || exit 1
+            # under gdb: a crash prints every thread's stack instead of just "Segmentation fault"
+            xvfb-run -a sh -c "openbox & sleep 1; gdb -q -batch -return-child-result -ex 'set pagination off' -ex run -ex 'thread apply all bt 25' --args ./pluginval --strictness-level 10 --validate-in-process --random-seed $seed --timeout-ms 900000 --validate build/Tailform_artefacts/Release/VST3/Tailform.vst3" || exit 1
           done
       - uses: actions/upload-artifact@v4
         if: always()
