@@ -491,6 +491,36 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.drift = Lane{ {0.0f, 0}, {0.2f, 0}, {0.5f, -12.0f, 3.0f} }; // falls away at the end
       p.filterMode = FilterMode::Off; p.sustain = 0.7f; p.decay = 1.0f;
       add("HYPERPOP", "Squeak Drop", p); }
+    // SOPHIE subs, matched against the 18 reference kick-subs: an almost pure sine (3rd harmonic -22..-31 dB, little else),
+    // the pitch falls from ~200-250 Hz into the note within ~60 ms, then a flat hold; mono, nothing much above 300 Hz
+    { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.0f} }; p.toneLevel = 0.0f; p.unison = 1; p.subLevel = 1.0f; p.subDrive = 0.05f; p.analogSat = AnalogSat::Tape; p.analogAmount = 0.08f;
+      p.punchSemis = 29; p.punchTime = 0.024f; p.punchShape = 0.85f; p.legato = false; p.glideTime = 0.0f; p.width = 0; p.monoBelow = 400;
+      p.filterMode = FilterMode::Off; p.click = 0.0f; p.transOn = true; p.transType = 1; p.transLevel = 0.15f;
+      p.sustain = 1.0f; p.decay = 1.0f; p.release = 0.06f; p.glue = 0.0f; // any glue adds a 3rd harmonic the references don't have
+      add("HYPERPOP", "SOPHIE Sub Kick", p); }
+    // the plastic hits on top: a struck body with inharmonic modes (measured ~530/880/1420/2080 Hz, or odd partials 416/1242/2068),
+    // gone by ~-20 dB in 0.2 s, wide (side -3 dB)
+    auto sophieTop = [](Params& p, ResoMode mode, float rootNote, float level) {
+        p.tex.source = TexSource::Noise; p.tex.reso = mode; p.tex.resoMix = 1.0f; p.tex.resoDecay = 0.7f;
+        p.tex.pitch = TexPitch::Fixed; p.tex.root = rootNote; p.tex.env = TexEnv::Hit; p.tex.decay = 0.4f;
+        p.tex.level = level; p.tex.width = 1.0f; p.tex.fxSend = 0.0f; };
+    { Params p = base(); // the sub with a plastic knock on top
+      p.table = 6; p.morph = Lane{ {0, 0.0f} }; p.toneLevel = 0.0f; p.unison = 1; p.subLevel = 1.0f; p.subDrive = 0.05f; p.analogSat = AnalogSat::Tape; p.analogAmount = 0.08f;
+      p.punchSemis = 29; p.punchTime = 0.024f; p.punchShape = 0.85f; p.legato = false; p.width = 0; p.monoBelow = 150;
+      sophieTop(p, ResoMode::Plastic, 72, 0.35f); p.subLevel = 0.7f;
+      p.sustain = 1.0f; p.decay = 1.0f; p.release = 0.05f; p.glue = 0.0f;
+      add("HYPERPOP", "SOPHIE Latex Kick", p); }
+    { Params p = base(); // a hollow plastic tube knock that follows the note, the sub underneath
+      p.table = 6; p.morph = Lane{ {0, 0.0f} }; p.toneLevel = 0.0f; p.unison = 1; p.subLevel = 0.9f; p.subDrive = 0.05f; p.analogSat = AnalogSat::Tape; p.analogAmount = 0.08f;
+      p.punchSemis = 24; p.punchTime = 0.02f; p.punchShape = 0.85f; p.legato = false; p.width = 0; p.monoBelow = 150;
+      sophieTop(p, ResoMode::Tube, 68, 0.35f); p.subLevel = 0.75f; p.tex.pitch = TexPitch::Follow; p.tex.semi = 39;
+      p.sustain = 0.0f; p.decay = 0.6f; p.release = 0.05f; p.glue = 0.0f;
+      add("HYPERPOP", "SOPHIE Tube Knock", p); }
+    { Params p = base(); // just the plastic: a short, wide, pitched hit with no sub, to play as percussion or a lead stab
+      p.table = 6; p.morph = Lane{ {0, 0.0f} }; p.toneLevel = 0.0f; p.subLevel = 0.0f; p.punchSemis = 0; p.legato = false; p.monoBelow = 0;
+      sophieTop(p, ResoMode::Plastic, 60, 0.9f); p.tex.pitch = TexPitch::Follow; p.tex.semi = 24;
+      p.sustain = 0.0f; p.decay = 0.9f; p.release = 0.05f; p.glue = 0.0f;
+      add("HYPERPOP", "SOPHIE Plastic Hit", p); }
 
     // ---- BAILE FUNK
     { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.5f} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 12; p.punchTime = 0.04f;
@@ -629,6 +659,17 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.fx.chorusMix = 0.3f; p.fx.spaceMix = 0.35f; p.fx.spaceSize = 0.95f; p.fx.spaceDecay = 6; p.fx.spaceDamp = 0.6f; p.fx.spaceDuck = 0.75f;
       p.splitHz = 120; p.monoBelow = 130; p.sustain = 1.0f; p.release = 0.6f; p.glue = 0.35f;
       add("ROLLERS & REESE", "Ruin Reese", p); }
+    { Params p = base(); // neo-grime / wave reese, matched against a reference track: a heavy mono sub with a bright,
+      // fully wide reese on top (flat from 120 Hz to 10 kHz, side about level with mid) that pumps in 1/8ths (depth ~0.6)
+      p.table = 6; p.morph = Lane{ {0, 0.75f} }; p.unison = 7; p.detuneCents = 26; p.width = 1.0f; p.toneLevel = 0.95f; p.subLevel = 0.8f;
+      p.punchSemis = 0; p.glideTime = 0.12f; p.legato = true;
+      p.drive = Lane{ {0, 0.75f} }; p.gritType = GritType::Muff; p.gritTone = 0.9f; p.splitHz = 90;
+      p.filterMode = FilterMode::LowPass24; p.filterQ = 1.0f;
+      p.filterHz = Lane{ {0, 16000}, {0.42f, 150, -2}, {0.5f, 16000} }; p.filterHz.loop = true; p.filterHz.sync = true; p.filterHz.freeRun = true;
+      p.oscBOn = true; p.oscBTable = tableMenuIndex("Analog Saw"); p.oscBMorph = 0.8f; p.oscBLevel = 0.5f; p.oscBSemi = 12; p.oscBUnison = 5; p.oscBDetune = 20;
+      p.analogSat = AnalogSat::Tape; p.analogAmount = 0.35f; p.analogDrift = 0.2f; p.fx.chorusMix = 0.2f; p.fx.eqHighGain = 5; p.fx.eqHighFreq = 4000;
+      p.monoBelow = 120; p.sustain = 1.0f; p.release = 0.25f; p.glue = 0.3f;
+      add("ROLLERS & REESE", "Neo-Grime Reese", p); }
     { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.5f} }; p.unison = 5; p.detuneCents = 16; p.width = 1; p.toneLevel = 0.6f; p.punchSemis = 0;
       p.glideTime = 0.3f; p.drive = Lane{ {0, 0.35f} }; p.gritType = GritType::OdLed; p.chain = gritAfterEnv;
       p.filterMode = FilterMode::LowPass24; p.filterQ = 2; p.filterHz = Lane{ {0, 700}, {0.5f, 1600, -1}, {1.0f, 700, 1} }; p.filterHz.loop = true; p.filterHz.sync = true;
@@ -674,17 +715,56 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.drive = Lane{ {0, 0.3f} }; p.gritType = GritType::OdSilicon; p.gritTone = 0.45f; p.splitHz = 90;
       p.filterMode = FilterMode::Off; p.legato = true; p.glideTime = 0.16f;
       p.analogSat = AnalogSat::Warm; p.analogAmount = 0.35f;
-      p.sh.mode = SHMode::Mid; p.sh.type = SHType::SecondThird; p.sh.amount = 0.3f; p.sh.freq = 110;
-      p.sustain = 0.9f; p.decay = 3.5f; p.release = 0.2f; p.glue = 0.5f; p.monoBelow = 160;
+      p.sh.mode = SHMode::Stereo; p.sh.type = SHType::SecondThird; p.sh.amount = 0.45f; p.sh.freq = 110;
+      p.sustain = 1.0f; p.decay = 3.5f; p.release = 0.2f; p.glue = 0.15f; p.monoBelow = 100;
       add("808", "Drill Slide 808", p); }
-    { Params p = base(); // jerk-style: short, bouncy, a hard click at the front
-      p.table = 0; p.morph = Lane{ {0, 0.35f} }; p.unison = 1; p.toneLevel = 0.5f; p.punchSemis = 14; p.punchTime = 0.018f;
-      p.drive = Lane{ {0, 0.5f} }; p.gritType = GritType::OdLed; p.gritTone = 0.6f; p.splitHz = 100;
-      p.transOn = true; p.transType = 1; p.transLevel = 0.4f; p.click = 0.0f;
-      p.filterMode = FilterMode::Off; p.legato = false;
-      p.analogSat = AnalogSat::Console; p.analogAmount = 0.5f;
-      p.sustain = 0.0f; p.decay = 0.45f; p.release = 0.06f; p.glue = 0.6f;
+    // drill 808s matched against the RKU one-shots: flat for ~3 s, a strong 2nd harmonic (-2..-20 dB), mono under 100 Hz, wide above
+    { Params p = base(); // mafia / wet: bright up to ~3 kHz and wide
+      p.table = 1; p.morph = Lane{ {0, 0.55f} }; p.unison = 3; p.detuneCents = 8; p.width = 1.0f; p.toneLevel = 0.85f; p.subLevel = 0.6f; p.subDrive = 0.2f;
+      p.punchSemis = 5; p.punchTime = 0.03f; p.legato = true; p.glideTime = 0.12f;
+      p.drive = Lane{ {0, 0.45f} }; p.gritType = GritType::OdSilicon; p.gritTone = 0.6f; p.splitHz = 100;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 9000} }; p.filterQ = 0.8f;
+      p.sh.mode = SHMode::Side; p.sh.type = SHType::EvenOdd; p.sh.amount = 0.4f; p.sh.freq = 120;
+      p.analogSat = AnalogSat::Tube; p.analogAmount = 0.4f;
+      p.sustain = 1.0f; p.decay = 3.0f; p.release = 0.25f; p.glue = 0.15f; p.monoBelow = 100;
+      add("808", "Drill Wide 808", p); }
+    { Params p = base(); // crunch / decent: dense harmonics, the 2nd nearly as loud as the note
+      p.table = 1; p.morph = Lane{ {0, 0.8f} }; p.unison = 1; p.toneLevel = 0.6f; p.subDrive = 0.5f;
+      p.punchSemis = 4; p.punchTime = 0.03f; p.legato = true; p.glideTime = 0.12f;
+      p.drive = Lane{ {0, 0.7f} }; p.gritType = GritType::Muff; p.gritTone = 0.45f; p.splitHz = 0;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 1800} }; p.filterQ = 0.9f;
+      p.analogSat = AnalogSat::Tube; p.analogAmount = 0.6f;
+      p.sustain = 1.0f; p.decay = 3.0f; p.release = 0.25f; p.glue = 0.15f; p.monoBelow = 120;
+      add("808", "Drill Crunch 808", p); }
+    // jerk 808s, matched against the 19 OS JERK references (all C1): a saturated sine, odd harmonics only
+    // (3rd -11..-15 dB, 5th -16..-25, 7th -25..-35), almost nothing above 300 Hz, fully mono; the pitch falls
+    // from ~+17 st with a ~27 ms time constant; the level holds about a second, then falls away (-20 dB by ~1.5 s)
+    auto jerk = [&](float drive, float lp) { Params p = base();
+        p.table = 6; p.morph = Lane{ {0, 0.0f} }; p.toneLevel = 0.0f; p.unison = 1; p.subLevel = 1.0f; p.subDrive = drive;
+        p.punchSemis = 17; p.punchTime = 0.027f; p.legato = false; p.glideTime = 0.0f; p.width = 0; p.monoBelow = 400;
+        p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, lp} }; p.filterQ = 0.7f;
+        p.analogSat = AnalogSat::Tube; p.analogAmount = 0.45f;
+        p.sh.mode = SHMode::Mid; p.sh.type = SHType::SecondThird; p.sh.amount = 0.2f; p.sh.freq = 90; // the references carry a 2nd at about -30 dB
+        p.ampLane = Lane{ {0, 1.0f}, {0.6f, 0.85f}, {1.0f, 0.5f}, {1.4f, 0.15f}, {1.8f, 0.0f} }; // holds, then falls away
+        p.sustain = 1.0f; p.decay = 1.0f; p.release = 0.08f; p.glue = 0.3f; return p; };
+    { Params p = jerk(0.35f, 900); // the grittier ones (storm, sandals, switch, snus)
       add("808", "Jerk Bounce 808", p); }
+    { Params p = jerk(0.2f, 500); // the round, clean ones (nephew, sting, proper, straight)
+      p.analogSat = AnalogSat::Warm; p.analogAmount = 0.35f;
+      add("808", "Jerk Round 808", p); }
+    { Params p = jerk(0.25f, 700); // the long ones (motion, subtle, suburban): holds longer
+      p.ampLane = Lane{ {0, 1.0f}, {1.0f, 0.85f}, {1.4f, 0.5f}, {1.8f, 0.15f}, {2.2f, 0.0f} }; p.punchSemis = 15;
+      add("808", "Jerk Long 808", p); }
+    // Spinz 808s, matched against four Spinz references (C1): a fast drop (+18 st at 10 ms, the note by ~60 ms), a punchy
+    // front that decays naturally (crest ~8 dB), mild saturation with some 2nd (2nd -27, 3rd -18, 5th -27), dark and mono
+    { Params p = jerk(0.15f, 450);
+      p.punchSemis = 22; p.punchTime = 0.026f; p.ampLane = Lane{ {0, 1.0f} }; p.sustain = 0.0f; p.decay = 2.0f; p.release = 0.08f; p.glue = 0.1f;
+      p.sh.amount = 0.08f;
+      add("808", "Spinz 808", p); }
+    { Params p = jerk(0.45f, 1200); // the crunch one: richer (2nd -15, 3rd -11), holds longer
+      p.punchSemis = 26; p.punchTime = 0.022f; p.ampLane = Lane{ {0, 1.0f} }; p.sustain = 0.0f; p.decay = 3.0f; p.release = 0.08f; p.glue = 0.1f;
+      p.sh.amount = 0.4f; p.analogAmount = 0.7f;
+      add("808", "Spinz Crunch 808", p); }
     { Params p = base(); // glossy and digital: clean sine with a soft square an octave up from osc B
       p.table = 0; p.morph = Lane{ {0, 0.1f} }; p.unison = 1; p.toneLevel = 0.4f; p.punchSemis = 12; p.punchTime = 0.03f;
       p.oscBOn = true; p.oscBTable = ODD_EVEN; p.oscBMorph = 0.0f; p.oscBSemi = 12; p.oscBLevel = 0.18f;
@@ -780,6 +860,63 @@ inline std::vector<FactoryPreset> factoryPresets()
           p.analogSat = AnalogSat::Tube; p.analogAmount = 0.35f; p.monoBelow = 110;
           p.sustain = 0.8f; p.decay = 1.5f; p.release = 0.12f; p.glue = 0.45f;
           add("KOAN SOUND", "Phantom Swoop", p); }
+    }
+
+    // ---- HARDSTYLE & FRENCHCORE KICKS, matched against the reference kicks:
+    //   pitch falls from ~550 Hz to the note in 40-60 ms, accelerating (a drop in Hz, so Punch Snap = 1, ~44 st);
+    //   the body is clipped flat (crest 2.5-5 dB) with odd harmonics on top (3rd -10..-17 dB, 2nd -15..-38 dB);
+    //   below 100 Hz mono, the mids and top wide (side -2..-10 dB); frenchcore keeps a long, bright, tonal tail.
+    {
+        auto kick = [&](float snapSemis, float snapTime) { Params p = base();
+            p.punchSemis = snapSemis; p.punchTime = snapTime; p.punchShape = 1.0f; p.legato = false; p.glideTime = 0.0f;
+            p.subLevel = 0.9f; p.subOct = 0; p.unison = 1; p.splitHz = 0; p.monoBelow = 120; p.hq = true;
+            p.transOn = true; p.transType = 1; p.transLevel = 0.35f;
+            p.analogSat = AnalogSat::Tube; p.analogAmount = 0.55f; // the reference kicks carry a 2nd harmonic ~-15..-20 dB
+            p.sustain = 0.9f; p.decay = 1.2f; p.release = 0.03f; p.glue = 0.2f; return p; }; // more glue flattens the body past the references
+        { Params p = kick(44, 0.036f); // clean euphoric hardstyle kick: clipped body, a little mid, mostly mono
+          p.table = 1; p.morph = Lane{ {0, 0.35f} }; p.toneLevel = 0.45f; p.subDrive = 0.15f;
+          p.drive = Lane{ {0, 0.8f} }; p.gritType = GritType::Classic; p.gritTone = 0.8f; p.splitHz = 120;
+          p.filterMode = FilterMode::Off; p.fx.eqMidGain = 4; p.fx.eqMidFreq = 1500; p.fx.eqMidQ = 0.6f; p.fx.eqHighGain = 6; p.fx.eqHighFreq = 4000;
+          p.unison = 3; p.detuneCents = 7; p.width = 0.3f;
+          add("HARDCORE KICKS", "Hardstyle Kick", p); }
+        { Params p = kick(14, 0.01f); // rawstyle (matched against six rawstyle kicks): the punch holds high (~500 Hz) for 30-60 ms
+          // before it drops, then a crushed tail; mids about level with the top, wide but not fully (side -5..-14 dB)
+          p.drift = Lane{ {0.0f, 40.0f}, {0.04f, 36.0f}, {0.1f, 0.0f, -1} };
+          p.table = 3; p.morph = Lane{ {0, 0.4f}, {0.15f, 0.65f, -1} }; p.toneLevel = 0.6f; p.subDrive = 0.2f;
+          p.drive = Lane{ {0, 0.85f} }; p.gritType = GritType::Muff; p.gritTone = 0.6f;
+          p.blockOn[BlkGritB] = true; p.grit2Type = GritType::OdSilicon; p.grit2Drive = 0.7f; p.grit2Mix = 0.8f;
+          p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 2400}, {0.1f, 1400, -1}, {0.4f, 1800, 1} }; p.filterQ = 2.0f; p.filterGain = 1.5f;
+          p.fx.eqMidGain = -6; p.fx.eqMidFreq = 1100; p.fx.eqMidQ = 0.6f;
+          p.unison = 5; p.detuneCents = 10; p.width = 0.6f;
+          add("HARDCORE KICKS", "Rawstyle Crush", p); }
+        { Params p = kick(40, 0.014f); // dirty and dark: almost all of it under 300 Hz, the grit stays low
+          p.table = 0; p.morph = Lane{ {0, 0.3f} }; p.toneLevel = 0.35f; p.subDrive = 0.25f;
+          p.drive = Lane{ {0, 0.7f} }; p.gritType = GritType::OdOpAmp; p.gritTone = 0.35f;
+          p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 4000}, {0.05f, 700, -1} }; p.filterQ = 1.2f;
+          p.unison = 3; p.detuneCents = 10; p.width = 0.8f;
+          add("HARDCORE KICKS", "Dirty Hardstyle Kick", p); }
+        { Params p = kick(46, 0.04f); // frenchcore: long tonal tail you play as the melody, bright, rich harmonics
+          p.table = 1; p.morph = Lane{ {0, 0.5f} }; p.toneLevel = 0.6f; p.subDrive = 0.2f;
+          p.drive = Lane{ {0, 0.8f} }; p.gritType = GritType::OdLed; p.gritTone = 0.85f; p.splitHz = 110;
+          p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 1200} }; p.filterQ = 1.5f; p.filterGain = 1.5f; p.fx.eqHighGain = 7; p.fx.eqHighFreq = 3500;
+          p.unison = 3; p.detuneCents = 9; p.width = 0.8f; p.sustain = 1.0f; p.decay = 2.0f;
+          add("HARDCORE KICKS", "Frenchcore Kick", p); }
+        { Params p = kick(44, 0.04f); // euphoric frenchcore: tonal tail with a vowel-ish top and a short room
+          p.table = 7; p.morph = Lane{ {0, 0.4f} }; p.toneLevel = 0.55f; p.subDrive = 0.15f;
+          p.oscBOn = true; p.oscBTable = tableMenuIndex("Vowel Sweep"); p.oscBMorph = 0.35f; p.oscBLevel = 0.22f; p.oscBSemi = 12; p.oscBUnison = 3; p.oscBDetune = 10;
+          p.drive = Lane{ {0, 0.7f} }; p.gritType = GritType::OdSilicon; p.gritTone = 0.6f;
+          p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 9000}, {0.1f, 4500, -1} }; p.filterQ = 1.0f;
+          p.unison = 3; p.detuneCents = 8; p.width = 0.7f; p.sustain = 1.0f; p.decay = 2.0f;
+          p.fx.spaceMix = 0.12f; p.fx.spaceDecay = 0.8f; p.fx.spaceDuck = 0.7f;
+          add("HARDCORE KICKS", "Euphoric Frenchcore Kick", p); }
+        { Params p = kick(48, 0.03f); // uptempo: shorter, harder, a punchier knock and the top crushed
+          p.table = 1; p.morph = Lane{ {0, 0.6f} }; p.toneLevel = 0.6f; p.subDrive = 0.25f;
+          p.drive = Lane{ {0, 0.85f} }; p.gritType = GritType::Classic; p.gritTone = 0.7f;
+          p.blockOn[BlkGritB] = true; p.grit2Type = GritType::Muff; p.grit2Drive = 0.5f; p.grit2Mix = 0.5f;
+          p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 2500}, {0.08f, 1400, -1} }; p.filterQ = 2.0f; p.filterGain = 2.0f; p.fx.eqHighGain = 6; p.fx.eqHighFreq = 3500;
+          p.transType = 5; p.transLevel = 0.45f;
+          p.unison = 3; p.detuneCents = 9; p.width = 0.8f; p.sustain = 0.7f; p.decay = 0.35f;
+          add("HARDCORE KICKS", "Uptempo Kick", p); }
     }
 
     // a warm starting point: every preset that doesn't choose its own saturation gets a little tape

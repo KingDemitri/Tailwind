@@ -175,7 +175,7 @@ inline ScenePatch lerpPatch(const ScenePatch& a, const ScenePatch& b, float w)
 struct Params
 {
     // pitch
-    float punchSemis = 7.0f, punchTime = 0.04f;   // 808 pitch drop (negative = swoop up): start offset + exp time constant
+    float punchSemis = 7.0f, punchTime = 0.04f, punchShape = 0.0f;   // 808 pitch drop (negative = swoop up): start offset + exp time constant
     Lane  drift { {0, 0} };                        // semitones over the note's life
     float glideTime = 0.06f; bool legato = true; bool punchOnLegato = false;
     float bendRange = 2.0f;                        // semitones, up to 48
@@ -490,7 +490,11 @@ public:
                     analogCents = p.analogDrift * (noteDriftCents + 4.0f * wander);
                 }
                 const float wheelDrop = p.wheelDest == ModWheelDest::PitchDrop ? -36.0f * modWheel : 0.0f; // sub drops, up to 3 octaves
-                const float pitch = cur + p.punchSemis * std::exp(-tPunch / std::max(p.punchTime, 1e-4f))
+                const float pEnv = std::exp(-tPunch / std::max(p.punchTime, 1e-4f));
+                float punchNow = p.punchSemis * pEnv;
+                if (p.punchShape > 0.0f && pEnv > 1e-5f) // in Hz: falls fast through the top, then snaps into the note
+                    punchNow += p.punchShape * (12.0f * std::log2(std::max(1e-6f, 1.0f + (std::exp2(p.punchSemis / 12.0f) - 1.0f) * pEnv)) - punchNow);
+                const float pitch = cur + punchNow
                                   + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange + analogCents * 0.01f + wheelDrop
                                   + 12.0f * macroOff[MD_Pitch];
                 const float f0 = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);

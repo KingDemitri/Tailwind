@@ -157,6 +157,8 @@ inline const std::vector<ExtraParam>& extraParams()
         fl("shTone", "Harmonics Dampen", 200, 8000, 3000, 1500, "Hz", [](const P& p) { return p.sh.tone; }, [](P& p, float x) { p.sh.tone = x; });
         fl("shCompress", "Harmonics Compress", 0, 1, 0.3f, 0, "", [](const P& p) { return p.sh.compress; }, [](P& p, float x) { p.sh.compress = x; });
         fl("shLevel", "Harmonics Level", -20, 20, 0, 0, "dB", [](const P& p) { return p.sh.levelDb; }, [](P& p, float x) { p.sh.levelDb = x; });
+        // ---- punch shape: 0 = the classic 808 drop (exponential in semitones), 1 = a kick drop (exponential in Hz: snaps into the body)
+        fl("punchShape", "Punch Snap", 0, 1, 0, 0, "", [](const P& p) { return p.punchShape; }, [](P& p, float x) { p.punchShape = x; });
         ch("quality", "Quality", { "Normal", "HQ (4x)" }, 0, [](const P& p) { return p.hq ? 1.0f : 0.0f; }, [](P& p, float x) { p.hq = x > 0.5f; });
 
         // processing order (one integer per order) + each block's on/off dot
@@ -211,7 +213,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         l.add(std::make_unique<AudioParameterChoice>(ParameterID { id, 1 }, name, StringArray { "Off", "On" }, def ? 1 : 0));
     };
 
-    fl(ids::punch, "Punch", -24, 36, 7, 0, "st"); // negative = swoop up into the note
+    fl(ids::punch, "Punch", -24, 48, 7, 0, "st"); // negative = swoop up into the note
     fl(ids::punchTime, "Punch Time", 5, 400, 40, 60, "ms");
     fl(ids::glide, "Glide", 0, 1000, 60, 120, "ms");
     bo(ids::legato, "Legato", true);
@@ -267,7 +269,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     l.add(std::make_unique<AudioParameterFloat>(ParameterID { ids::texShift, 1 }, "Texture Shift", NormalisableRange<float>(-1000, 1000, 0, 0.35f, true), 0.0f, AudioParameterFloatAttributes().withLabel("Hz")));
     fl(ids::texRing, "Texture Ring", 0, 1, 0);
     fl(ids::texRingRatio, "Texture Ring Ratio", 0.25f, 8, 1.5f, 1.5f, "x");
-    ch(ids::texReso, "Texture Resonators", { "Off", "Octaves", "Fifths", "Minor", "Metal" }, 0);
+    ch(ids::texReso, "Texture Resonators", { "Off", "Octaves", "Fifths", "Minor", "Metal", "Tube", "Plastic" }, 0);
     fl(ids::texResoMix, "Texture Reso Mix", 0, 1, 0.6f);
     fl(ids::texResoDecay, "Texture Reso Decay", 0, 1, 0.5f);
     fl(ids::texFold, "Texture Fold", 0, 1, 0);

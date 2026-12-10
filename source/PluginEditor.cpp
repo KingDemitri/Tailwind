@@ -1528,6 +1528,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     auto* pitch = mkPanel("PITCH + MOTION", PageMain, 0);
     pitch->add(knob(ids::punch, "Punch"), K);
     pitch->add(knob(ids::punchTime, "Punch Time"), K);
+    pitch->add(knob("punchShape", "Snap"), K);
     pitch->add(knob(ids::glide, "Glide"), K);
     pitch->add(knob(ids::driftAmount, "Drift Amt"), K);
     pitch->add(knob(ids::motionSpeed, "Speed"), K);

@@ -11,7 +11,7 @@ namespace tf {
 
 enum class TexSource { Off = 0, Sine, Square, Saw, Noise, Wavetable, Sample };
 enum class TexPitch  { Follow = 0, Fixed };
-enum class ResoMode  { Off = 0, Octaves, Fifths, Minor, Metal };
+enum class ResoMode  { Off = 0, Octaves, Fifths, Minor, Metal, Tube, Plastic };
 enum class TexEnv    { Sustain = 0, Hit };
 
 // a loaded sample for grain playback (owned by the plugin, read-only here)
@@ -147,7 +147,8 @@ public:
         }
         // ---- tuned resonators (follow the texture pitch: key-locked when the pitch is fixed)
         if (tp.reso != ResoMode::Off && tp.resoMix > 0.001f) {
-            static const float ratios[5][4] = { { 1, 1, 1, 1 }, { 1, 2, 4, 8 }, { 1, 1.5f, 2, 3 }, { 1, 1.18921f, 1.49831f, 2 }, { 1, 2.756f, 5.404f, 8.933f } };
+            // Tube: a closed pipe (odd partials); Plastic: the modes measured in the SOPHIE percussion references (~1 : 1.65 : 2.66 : 3.9)
+            static const float ratios[7][4] = { { 1, 1, 1, 1 }, { 1, 2, 4, 8 }, { 1, 1.5f, 2, 3 }, { 1, 1.18921f, 1.49831f, 2 }, { 1, 2.756f, 5.404f, 8.933f }, { 1, 3, 5, 7 }, { 1, 1.65f, 2.66f, 3.9f } };
             const float Q = 5.0f * std::pow(80.0f, std::clamp(tp.resoDecay, 0.0f, 1.0f));
             if (++resoCount >= 16) resoCount = 0;
             float rl = 0, rr = 0, lp, bp, hp;

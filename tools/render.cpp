@@ -33,7 +33,8 @@ static std::vector<Note> patternRaw(const std::string& cat, const std::string& n
 static std::vector<Note> pattern(const std::string& cat, const std::string& name)
 {
     auto s = patternRaw(cat, name);
-    if (cat == "ACID" || cat == "PSY" || cat == "80s" || cat == "HYPERPOP") for (auto& n : s) n.note += 12;
+    const bool sophieSub = name.find("SOPHIE") != std::string::npos && name.find("Plastic") == std::string::npos; // the subs sit low, like the references
+    if (!sophieSub && (cat == "ACID" || cat == "PSY" || cat == "80s" || cat == "HYPERPOP")) for (auto& n : s) n.note += 12;
     return s;
 }
 
@@ -101,6 +102,13 @@ static std::vector<Note> patternRaw(const std::string& cat, const std::string& n
             for (int i = 0; i < 20; ++i) s.push_back({ i * 0.8f, 0.45f, nn[i % 8], 1 }); return s; }
         const int nn[8] = { 33, 33, 36, 31, 33, 38, 36, 31 };
         for (int i = 0; i < 8; ++i) s.push_back({ i * 2.0f, 2.3f, nn[i], 1 }); // overlapping: legato slides
+        return s;
+    }
+    if (cat == "HARDCORE KICKS") { // four on the floor; frenchcore kicks carry the melody
+        std::vector<Note> s;
+        const bool fc = name.find("Frenchcore") != std::string::npos || name.find("Uptempo") != std::string::npos;
+        const int mel[8] = { 29, 29, 29, 32, 31, 31, 27, 26 };
+        for (int b = 0; b < 16; ++b) s.push_back({ (float)b, fc ? 0.85f : 0.7f, fc ? mel[b % 8] : 29, 1 });
         return s;
     }
     if (cat == "HARDSTYLE") {
