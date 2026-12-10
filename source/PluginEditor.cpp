@@ -866,7 +866,7 @@ SceneStrip::SceneStrip(TailformProcessor& p, AudioProcessorValueTreeState& s)
     copyBtn.onClick = [this] { proc.copyScene(); };
     pasteBtn.onClick = [this] { proc.pasteScene(); };
     copyBtn.setTooltip("Copy this scene's sound"); pasteBtn.setTooltip("Paste a copied sound into this scene");
-    hint.setText("A scene = the BODY, GRIT and FILTER settings.\nSub, pitch and amp are shared by all scenes.", dontSendNotification);
+    hint.setText("A scene = body, osc B, grit, filter, texture\nand chain order. Sub, pitch and amp are shared.", dontSendNotification);
     hint.setFont(pal::font(11.5f)); hint.setColour(Label::textColourId, pal::dim);
 }
 
@@ -1046,7 +1046,7 @@ void UndoArrowButton::paintButton(Graphics& g, bool over, bool down)
     g.fillRoundedRectangle(r, 5.0f);
     const auto col = isEnabled() ? (over ? pal::accent : pal::text) : pal::text.withAlpha(0.25f);
     // a U-turn arrow: head on the left (undo) or right (redo), drawn for undo and mirrored for redo
-    const float cx = r.getCentreX(), cy = r.getCentreY(), u = r.getHeight() * 0.11f;
+    const float cx = r.getCentreX(), cy = r.getCentreY(), u = r.getHeight() * 0.07f;
     Path p;
     p.startNewSubPath(cx - 3.2f * u, cy - 1.6f * u);
     p.lineTo(cx + 1.2f * u, cy - 1.6f * u);
@@ -1059,7 +1059,7 @@ void UndoArrowButton::paintButton(Graphics& g, bool over, bool down)
         p.applyTransform(flip); head.applyTransform(flip);
     }
     g.setColour(col);
-    g.strokePath(p, PathStrokeType(2.0f, PathStrokeType::curved, PathStrokeType::rounded));
+    g.strokePath(p, PathStrokeType(1.6f, PathStrokeType::curved, PathStrokeType::rounded));
     g.fillPath(head);
 }
 
@@ -1137,8 +1137,8 @@ void PresetBar::resized()
 {
     auto r = getLocalBounds().reduced(0, 10);
     auto mid = r.withLeft(628).withRight(1036); // right of the page tabs (room for six), left of SAVE / INIT
-    undoBtn.setBounds(mid.removeFromLeft(38));
-    redoBtn.setBounds(mid.removeFromLeft(38));
+    undoBtn.setBounds(mid.removeFromLeft(32).reduced(0, 4));
+    redoBtn.setBounds(mid.removeFromLeft(32).reduced(0, 4));
     mid.removeFromLeft(8);
     prev.setBounds(mid.removeFromLeft(36));
     next.setBounds(mid.removeFromRight(36));
@@ -1561,7 +1561,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     filt->add(knob(ids::filterQ, "Q"), K);
     filt->add(knob(ids::filterGain, "Gain"), K);
     filt->add(knob(ids::combFb, "Comb FB", true), K);
-    filt->add(knob("keyTrack", "Key Track"), K);
+    filt->add(knob("keyTrack", "Track"), K);
 
     auto* amp = mkPanel("AMP", PageMain, 1);
     amp->add(knob(ids::attack, "Attack"), K);
@@ -1618,7 +1618,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     auto* lnoise = mkPanel("NOISE (IN THE BODY)", PageLayers, 1);
     lnoise->add(choice("noiseColor", "Colour"), 104);
     lnoise->add(knob("noiseLevel", "Level"), K);
-    lnoise->add(knob("noiseMorph", "Follow Morph"), K);
+    lnoise->add(knob("noiseMorph", "Follow"), K);
     lnoise->add(knob("noiseBurst", "Burst"), K);
     lnoise->add(knob("noiseBurstTime", "Burst Time"), K);
     auto* ltr = mkPanel("TRANSIENT", PageLayers, 1);
@@ -1728,7 +1728,16 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     feq->add(knob(ids::eqHighGain, "High", true), K);
     feq->add(knob(ids::eqHighFreq, "High Hz"), K);
     feq->add(knob(ids::eqHighCut, "High Cut"), K);
-    auto* out = mkPanel("MASTER", PageFx, 0);
+    auto* fsh = mkPanel("STEREO HARMONICS (OF THE BASS)", PageFx, 0);
+    fsh->add(choice("shMode", "Where"), 92);
+    fsh->add(choice("shType", "Type"), 100);
+    fsh->add(knob("shAmount", "Amount"), K);
+    fsh->add(knob("shFreq", "From <"), K);
+    fsh->add(knob("shMidSide", "Mid/Side"), K);
+    fsh->add(knob("shTone", "Dampen"), K);
+    fsh->add(knob("shCompress", "Compress"), K);
+    fsh->add(knob("shLevel", "Level", true), K);
+    auto* out = mkPanel("MASTER", PageFx, 1);
     out->add(knob(ids::glue, "Glue"), K);
     out->add(knob(ids::monoBelow, "Mono <"), K);
     out->add(knob(ids::outGain, "Output"), K);
@@ -1784,6 +1793,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
         if (!hasKeyboardFocus(true) && isShowing()) grabKeyboardFocus(); // so Ctrl+Z reaches us
     };
     content.addMouseListener(&activitySpy, true);
+    seenPresetLoads = proc.presetLoads.load();
     setWantsKeyboardFocus(true);
     startTimerHz(30);
 }
@@ -1838,6 +1848,10 @@ void TailformEditor::timerCallback()
 {
     const int v = proc.stateVersion.load();
     if (v != seenVersion) { seenVersion = v; laneEditor.syncFromProcessor(); presetBar.refresh(); }
+    if (const int pl = proc.presetLoads.load(); pl != seenPresetLoads) { // a new preset: back to MAIN so it's clear what you're hearing
+        seenPresetLoads = pl;
+        if (currentPage != PageMain) { pageBtn[PageMain].setToggleState(true, dontSendNotification); showPage(PageMain); }
+    }
     laneEditor.tick();
     presetBar.tick();
     flowStrip.tick();

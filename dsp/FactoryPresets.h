@@ -405,11 +405,6 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.tex.source = TexSource::Sine; p.tex.semi = 19; p.tex.ring = 0.8f; p.tex.ringRatio = 2.76f; p.tex.reso = ResoMode::Octaves; p.tex.resoMix = 0.3f;
       p.tex.level = 0.35f; p.tex.fxSend = 0.2f; p.tex.width = 0.9f; p.fx.chorusMix = 0.3f;
       add("TEXTURE", "Ring Bell Bass", p); }
-    { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.2f} }; p.punchSemis = 8; p.punchTime = 0.05f; p.toneLevel = 0.3f; p.unison = 1; p.filterMode = FilterMode::Off;
-      p.tex.source = TexSource::Wavetable; p.tex.table = 8; p.tex.pitch = TexPitch::Fixed; p.tex.root = 45; p.tex.morph = 0.3f;
-      p.tex.shiftHz = -23; p.tex.reso = ResoMode::Fifths; p.tex.resoMix = 0.5f; p.tex.resoDecay = 0.7f; p.tex.level = 0.4f; p.tex.fxSend = 0.3f;
-      p.fx.spaceMix = 0.3f; p.fx.spaceDecay = 5; p.sustain = 0.9f; p.decay = 3;
-      add("TEXTURE", "Drone in A", p); }
     { Params p = base(); p.table = 2; p.morph = Lane{ {0, 0.5f} }; p.punchSemis = 5; p.punchTime = 0.03f; p.toneLevel = 0.5f; p.unison = 3; p.drive = Lane{ {0, 0.35f} };
       p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 700} }; p.filterQ = 2; p.splitHz = 140;
       p.tex.source = TexSource::Noise; p.tex.reso = ResoMode::Minor; p.tex.resoMix = 0.7f; p.tex.resoDecay = 0.4f; p.tex.fold = 0.3f; p.tex.crush = 0.3f; p.tex.semi = 36;
@@ -664,6 +659,132 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.sustain = 0.9f; p.glue = 0.6f; p.legato = false;
       add("NEURO", "Neuro Fuzz Cab", p); }
 
+    // ---- modern 808s: UK underground (murky, distorted, sliding, jerk-bouncy, glossy digital) and an Atlanta buzz 808
+    const int ODD_EVEN = tableMenuIndex("Odd to Even"), ANALOG_SAW = tableMenuIndex("Analog Saw");
+    { Params p = base(); // abrasive and murky: fuzzed top, dark, the sub kept whole underneath
+      p.table = 0; p.morph = Lane{ {0, 0.45f} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 9; p.punchTime = 0.05f;
+      p.drive = Lane{ {0, 0.75f} }; p.gritType = GritType::Muff; p.gritTone = 0.3f; p.gritMix = 0.85f; p.bite = 0.3f; p.splitHz = 95;
+      p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 2200}, {0.6f, 1200, -1} }; p.filterQ = 0.9f;
+      p.analogSat = AnalogSat::Tape; p.analogAmount = 0.5f; p.subDrive = 0.25f;
+      p.sh.mode = SHMode::Side; p.sh.type = SHType::EvenOdd; p.sh.amount = 0.35f; p.sh.freq = 120; p.sh.tone = 2000;
+      p.glideTime = 0.12f; p.sustain = 0.85f; p.decay = 2.5f; p.release = 0.15f; p.glue = 0.6f;
+      add("808", "UG Murk 808", p); }
+    { Params p = base(); // the UK drill slide: round, slightly saturated, long glides that land on the next note
+      p.table = 1; p.morph = Lane{ {0, 0.3f} }; p.unison = 1; p.toneLevel = 0.45f; p.punchSemis = 7; p.punchTime = 0.045f; p.punchOnLegato = false;
+      p.drive = Lane{ {0, 0.3f} }; p.gritType = GritType::OdSilicon; p.gritTone = 0.45f; p.splitHz = 90;
+      p.filterMode = FilterMode::Off; p.legato = true; p.glideTime = 0.16f;
+      p.analogSat = AnalogSat::Warm; p.analogAmount = 0.35f;
+      p.sh.mode = SHMode::Mid; p.sh.type = SHType::SecondThird; p.sh.amount = 0.3f; p.sh.freq = 110;
+      p.sustain = 0.9f; p.decay = 3.5f; p.release = 0.2f; p.glue = 0.5f; p.monoBelow = 160;
+      add("808", "Drill Slide 808", p); }
+    { Params p = base(); // jerk-style: short, bouncy, a hard click at the front
+      p.table = 0; p.morph = Lane{ {0, 0.35f} }; p.unison = 1; p.toneLevel = 0.5f; p.punchSemis = 14; p.punchTime = 0.018f;
+      p.drive = Lane{ {0, 0.5f} }; p.gritType = GritType::OdLed; p.gritTone = 0.6f; p.splitHz = 100;
+      p.transOn = true; p.transType = 1; p.transLevel = 0.4f; p.click = 0.0f;
+      p.filterMode = FilterMode::Off; p.legato = false;
+      p.analogSat = AnalogSat::Console; p.analogAmount = 0.5f;
+      p.sustain = 0.0f; p.decay = 0.45f; p.release = 0.06f; p.glue = 0.6f;
+      add("808", "Jerk Bounce 808", p); }
+    { Params p = base(); // glossy and digital: clean sine with a soft square an octave up from osc B
+      p.table = 0; p.morph = Lane{ {0, 0.1f} }; p.unison = 1; p.toneLevel = 0.4f; p.punchSemis = 12; p.punchTime = 0.03f;
+      p.oscBOn = true; p.oscBTable = ODD_EVEN; p.oscBMorph = 0.0f; p.oscBSemi = 12; p.oscBLevel = 0.18f;
+      p.drive = Lane{ {0, 0.15f} }; p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 3000}, {0.4f, 1500, -1} }; p.filterQ = 0.8f;
+      p.analogSat = AnalogSat::Tube; p.analogAmount = 0.3f; p.fx.chorusMix = 0.15f;
+      p.glideTime = 0.08f; p.sustain = 0.85f; p.decay = 2.5f; p.release = 0.15f; p.glue = 0.45f;
+      add("808", "Digital Gloss 808", p); }
+    { Params p = base(); // Atlanta buzz: big down-sweep at the front, aggressive and wheezy on top, still boomy underneath
+      p.table = 2; p.morph = Lane{ {0, 0.4f} }; p.unison = 1; p.toneLevel = 0.55f; p.punchSemis = 12; p.punchTime = 0.06f;
+      p.drive = Lane{ {0, 0.6f} }; p.gritType = GritType::OdLed; p.gritTone = 0.65f; p.bite = 0.6f; p.biteTime = 0.05f; p.splitHz = 80;
+      p.oscBOn = true; p.oscBTable = ODD_EVEN; p.oscBMorph = 0.2f; p.oscBLevel = 0.2f; // a hollow buzz layered in
+      p.filterMode = FilterMode::Off; p.analogSat = AnalogSat::Tube; p.analogAmount = 0.45f;
+      p.sh.mode = SHMode::Stereo; p.sh.type = SHType::Crunchy; p.sh.amount = 0.3f; p.sh.midSide = 0.35f;
+      p.glideTime = 0.07f; p.sustain = 0.7f; p.decay = 1.8f; p.release = 0.12f; p.glue = 0.7f;
+      add("808", "ATL Buzz 808", p); }
+    { Params p = base(); // hollow, nasal buzz: odd harmonics, pushed
+      p.table = ODD_EVEN; p.morph = Lane{ {0, 0.15f}, {1.5f, 0.0f, -1} }; p.unison = 1; p.toneLevel = 0.45f; p.punchSemis = 10; p.punchTime = 0.05f;
+      p.drive = Lane{ {0, 0.45f} }; p.gritType = GritType::OdSilicon; p.splitHz = 90;
+      p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 1800} }; p.filterQ = 1.0f; p.analogSat = AnalogSat::Warm; p.analogAmount = 0.4f;
+      p.glideTime = 0.1f; p.sustain = 0.8f; p.decay = 2.0f; p.release = 0.12f; p.glue = 0.55f;
+      add("808", "Wheezy 808", p); }
+    (void)ANALOG_SAW;
+
+    // ---- KOAN SOUND: matched against the two reference passages by analysis
+    //   Phantom Sight: tonal (70% harmonic in 300 Hz-3 kHz), even harmonics stronger than odd, a formant that drifts
+    //                  between ~150 and ~400 Hz at 0.3-0.6 Hz, very wide even in the low mids (L/R correlation 0.25-0.4)
+    //   Reflex Angle:  gritty (only 23% harmonic), notes swoop down ~11 semitones (9-20) with a ~0.12 s time constant,
+    //                  short notes ending around G1-C2, low mids nearly mono (0.82), top wide (0.32), bright (~2 kHz centroid)
+    {
+        const int VOWEL = tableMenuIndex("Vowel Sweep"), ASAW = tableMenuIndex("Analog Saw");
+        auto koanScene = [](const Params& base, auto change) { Params q = base; change(q); return patchFromParams(q); };
+        { Params p = base(); // the Phantom bed: even-harmonic body, a vowel layer drifting, very wide
+          p.table = 1; p.morph = Lane{ {0, 0.35f}, {4.0f, 0.65f, -1}, {8.0f, 0.35f, 1} }; p.morph.loop = true; p.morph.sync = true; p.morph.freeRun = true;
+          p.unison = 3; p.detuneCents = 9; p.width = 0.9f; p.toneLevel = 0.7f; p.toneLowCut = 60; p.subLevel = 0.6f;
+          p.oscBOn = true; p.oscBTable = VOWEL; p.oscBMorph = 0.15f; p.oscBFollow = 1.0f; p.oscBLevel = 0.75f; p.oscBUnison = 3; p.oscBDetune = 11;
+          p.punchSemis = 5; p.punchTime = 0.08f; p.punchOnLegato = true; p.glideTime = 0.09f; p.legato = true;
+          p.drive = Lane{ {0, 0.12f} }; p.bite = 0.15f; p.splitHz = 110;
+          p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 180}, {4.0f, 420, -1}, {8.0f, 180, 1} }; p.filterHz.loop = true; p.filterHz.sync = true; p.filterHz.freeRun = true;
+          p.filterQ = 2.5f; p.filterGain = 2.0f;
+          p.analogSat = AnalogSat::Tube; p.analogAmount = 0.6f; p.fx.chorusMix = 0.15f; p.monoBelow = 90;
+          p.sustain = 1.0f; p.decay = 3.0f; p.release = 0.2f; p.glue = 0.35f;
+          add("KOAN SOUND", "Phantom Bed", p); }
+        { Params p = base(); // Phantom, talking: four vowel positions, one per note, gliding into each other
+          p.table = 1; p.morph = Lane{ {0, 0.45f} }; p.unison = 3; p.detuneCents = 9; p.width = 0.9f; p.toneLevel = 0.7f; p.toneLowCut = 60; p.subLevel = 0.6f;
+          p.oscBOn = true; p.oscBTable = VOWEL; p.oscBMorph = 0.1f; p.oscBLevel = 0.75f; p.oscBUnison = 3; p.oscBDetune = 11;
+          p.punchSemis = 6; p.punchTime = 0.07f; p.punchOnLegato = true; p.glideTime = 0.08f;
+          p.drive = Lane{ {0, 0.15f} }; p.splitHz = 110;
+          p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 220} }; p.filterQ = 2.5f; p.filterGain = 2.0f;
+          p.analogSat = AnalogSat::Tube; p.analogAmount = 0.6f; p.monoBelow = 90;
+          p.sceneCount = 4; p.sceneNoteMode = SceneNoteMode::RoundRobin; p.sceneGlide = 0.06f;
+          p.scenes[1] = koanScene(p, [](Params& q) { q.oscBMorph = 0.35f; q.filterOffsetOct = 0.6f; });
+          p.scenes[2] = koanScene(p, [](Params& q) { q.oscBMorph = 0.6f; q.filterOffsetOct = 0.9f; q.morphOffset = 0.15f; });
+          p.scenes[3] = koanScene(p, [](Params& q) { q.oscBMorph = 0.22f; q.filterOffsetOct = 0.3f; q.table = 7; });
+          p.sustain = 1.0f; p.decay = 3.0f; p.release = 0.18f; p.glue = 0.35f;
+          add("KOAN SOUND", "Phantom Talk", p); }
+        { Params p = base(); // the Reflex swoop: every note drops ~a octave into place; gritty on top, the sub and low mids tight
+          p.table = 2; p.morph = Lane{ {0, 0.55f} }; p.unison = 1; p.toneLevel = 0.55f;
+          p.oscBOn = true; p.oscBTable = ASAW; p.oscBMorph = 0.9f; p.oscBSemi = 12; p.oscBLevel = 0.35f; p.oscBUnison = 3; p.oscBDetune = 12;
+          p.width = 0.75f; p.punchSemis = 11; p.punchTime = 0.11f; p.punchOnLegato = true; p.legato = false;
+          p.drive = Lane{ {0, 0.85f} }; p.gritType = GritType::Muff; p.gritTone = 0.65f; p.bite = 0.4f; p.splitHz = 150;
+          p.blockOn[BlkGritB] = true; p.grit2Type = GritType::OdLed; p.grit2Drive = 0.4f; p.grit2Mix = 0.6f;
+          p.filterMode = FilterMode::BandPass; p.filterHz = Lane{ {0, 3400}, {0.25f, 1600, -1} }; p.filterQ = 0.8f;
+          p.noiseBurst = 0.4f; p.noiseBurstTime = 0.04f; p.noiseColor = NoiseColor::Pink;
+          p.analogSat = AnalogSat::Tape; p.analogAmount = 0.35f; p.monoBelow = 200; p.hq = true;
+          p.sustain = 0.25f; p.decay = 0.35f; p.release = 0.06f; p.glue = 0.6f;
+          add("KOAN SOUND", "Reflex Drop", p); }
+        { Params p = base(); // the deep ones: an octave and a fifth, a little slower, with a hit at the front
+          p.table = 0; p.morph = Lane{ {0, 0.6f} }; p.unison = 1; p.toneLevel = 0.55f;
+          p.oscBOn = true; p.oscBTable = 2; p.oscBMorph = 0.6f; p.oscBSemi = 12; p.oscBLevel = 0.3f; p.oscBUnison = 3; p.oscBDetune = 18; p.width = 1.0f;
+          p.punchSemis = 19; p.punchTime = 0.13f; p.punchOnLegato = true; p.legato = false;
+          p.drive = Lane{ {0, 0.75f} }; p.gritType = GritType::OdSilicon; p.gritTone = 0.6f; p.splitHz = 140;
+          p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 8000}, {0.3f, 2600, -1} }; p.filterQ = 1.4f;
+          p.transOn = true; p.transType = 0; p.transLevel = 0.3f; p.monoBelow = 200;
+          p.sustain = 0.3f; p.decay = 0.45f; p.release = 0.06f; p.glue = 0.6f;
+          add("KOAN SOUND", "Reflex Deep Drop", p); }
+        { Params p = base(); // Reflex, three sounds taking turns, all swooping in
+          p.table = 2; p.morph = Lane{ {0, 0.55f} }; p.unison = 3; p.detuneCents = 10; p.toneLevel = 0.55f;
+          p.oscBOn = true; p.oscBTable = ASAW; p.oscBMorph = 0.9f; p.oscBSemi = 12; p.oscBLevel = 0.4f; p.oscBUnison = 5; p.oscBDetune = 16; p.width = 0.9f;
+          p.punchSemis = 11; p.punchTime = 0.11f; p.punchOnLegato = true; p.legato = false;
+          p.drive = Lane{ {0, 0.8f} }; p.gritType = GritType::Muff; p.gritTone = 0.6f; p.splitHz = 150;
+          p.filterMode = FilterMode::BandPass; p.filterHz = Lane{ {0, 3200}, {0.25f, 1500, -1} }; p.filterQ = 0.8f;
+          p.monoBelow = 200; p.sustain = 0.25f; p.decay = 0.35f; p.release = 0.06f; p.glue = 0.6f;
+          p.sceneCount = 3; p.sceneNoteMode = SceneNoteMode::RoundRobin; p.sceneGlide = 0.02f;
+          p.scenes[1] = koanScene(p, [](Params& q) { q.table = 8; q.morphOffset = 0.1f; q.filterMode = FilterMode::PeakComb; q.combFb = 0.5f; q.filterQ = 4; q.filterGain = 2.5f; q.oscBLevel = 0.35f; });
+          p.scenes[2] = koanScene(p, [](Params& q) { q.table = 3; q.morphOffset = -0.15f; q.filterMode = FilterMode::Notch; q.filterQ = 1.2f; q.gritType = GritType::OdLed; q.oscBMorph = 0.5f; });
+          add("KOAN SOUND", "Reflex Rotation", p); }
+        { Params p = base(); // the two together: a wide tonal bed that swoops like Reflex on new notes
+          p.table = 1; p.morph = Lane{ {0, 0.6f}, {0.3f, 0.45f, -1} }; p.unison = 3; p.detuneCents = 10; p.width = 0.9f; p.toneLevel = 0.7f; p.subLevel = 0.65f;
+          p.oscBOn = true; p.oscBTable = VOWEL; p.oscBMorph = 0.3f; p.oscBLevel = 0.7f; p.oscBUnison = 3; p.oscBDetune = 11; p.oscBMode = OscBMode::Mix;
+          p.punchSemis = 9; p.punchTime = 0.1f; p.punchOnLegato = true; p.glideTime = 0.07f;
+          p.drive = Lane{ {0, 0.35f} }; p.gritType = GritType::OdSilicon; p.splitHz = 120;
+          p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 600}, {0.3f, 260, -1} }; p.filterQ = 3; p.filterGain = 2.5f;
+          p.analogSat = AnalogSat::Tube; p.analogAmount = 0.35f; p.monoBelow = 110;
+          p.sustain = 0.8f; p.decay = 1.5f; p.release = 0.12f; p.glue = 0.45f;
+          add("KOAN SOUND", "Phantom Swoop", p); }
+    }
+
+    // a warm starting point: every preset that doesn't choose its own saturation gets a little tape
+    for (auto& fp : v)
+        if (fp.p.analogSat == AnalogSat::Off) { fp.p.analogSat = AnalogSat::Tape; fp.p.analogAmount = 0.25f; }
     return v;
 }
 

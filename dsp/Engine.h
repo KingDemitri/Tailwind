@@ -14,6 +14,7 @@
 #include "Grit.h"
 #include "Amp.h"
 #include "Layers.h"
+#include "StereoHarmonics.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -112,7 +113,7 @@ inline const char* macroDestName(int d)
 constexpr int NumMacros = 4, MacroSlots = 3;
 struct MacroSlot { int dest = MD_None; float amount = 1.0f; };
 enum class SceneNoteMode { Off = 0, Velocity, RoundRobin, Random };
-enum class AnalogSat { Off = 0, Tape, Transformer };
+enum class AnalogSat { Off = 0, Tape, Transformer, Tube, Console, Warm };
 
 enum LaneId { LaneDrift = 0, LaneMorph, LaneDrive, LaneFilter, LaneScene, LaneAmp, NumLanes };
 
@@ -202,6 +203,7 @@ struct Params
     OscBMode oscBMode = OscBMode::Mix; float oscBMod = 0.3f;
     int warpAMode = 0, warpBMode = 0; float warpA = 0.0f, warpB = 0.0f;
     AmpParams amp;
+    SHParams sh; // stereo harmonics on the bass band, after the chain
 
     // motion filter
     FilterMode filterMode = FilterMode::Peak;
@@ -349,7 +351,7 @@ public:
         sr = sampleRate;
         for (auto& c : comb) c.init((int)(sr / 15.0f) + 4);
         gritUnitA.prepare(sr); gritUnitB.prepare(sr); ampUnit->prepare(sr);
-        noise.prepare(sr); transient.prepare(sr);
+        noise.prepare(sr); transient.prepare(sr); stereoHarm.prepare(sr);
         texture.prepare(sr);
         fxUnit.prepare(sr);
         meterC = std::exp(-1.0f / (0.15f * sr));
@@ -364,7 +366,7 @@ public:
         for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
         gritUnitA.reset(); gritUnitB.reset(); ampUnit->reset();
-        noise.reset(); for (auto& c : ladder) c.fill(0.0f); accentEnv = accentCharge = 0; pingLeft = 0;
+        noise.reset(); stereoHarm.reset(); for (auto& c : ladder) c.fill(0.0f); accentEnv = accentCharge = 0; pingLeft = 0;
         for (auto& x : split) x.reset();
         sideHp.reset();
         texture.reset();
@@ -664,6 +666,7 @@ public:
                 blockLevel[(size_t)blk] = std::max(blockLevel[(size_t)blk] * meterC, std::abs(tl - inL) + std::abs(tr - inR));
             }
             outL += tl; outR += tr;
+            stereoHarm.process(p.sh, outL, outR, 440.0f * std::exp2((cur - 69.0f) / 12.0f));
             fxUnit.processEq(p.fx, outL, outR);
             if (p.monoBelow > 0) {
                 const float mid = 0.5f * (outL + outR), side = 0.5f * (outL - outR);
@@ -869,12 +872,37 @@ private:
             r = (std::tanh(k * r + b) - std::tanh(b)) * norm;
             const float c = 1.0f - std::exp(-2.0f * (float)M_PI * (16000.0f - 9000.0f * amt) / sr);
             tapeL += (l - tapeL) * c; tapeR += (r - tapeR) * c; l = tapeL; r = tapeR;
-        } else { // transformer: the low-mids saturate harder, thickening the body
+        } else if (p.analogSat == AnalogSat::Transformer) { // the low-mids saturate harder, thickening the body
             const float c = 1.0f - std::exp(-2.0f * (float)M_PI * 220.0f / sr);
             xfL += (l - xfL) * c; xfR += (r - xfR) * c;
             const float k = 1.0f + 5.0f * amt, norm = 1.0f / std::tanh(k);
             l = (l - xfL) + std::tanh(k * xfL + 0.1f * amt) * norm - std::tanh(0.1f * amt) * norm;
             r = (r - xfR) + std::tanh(k * xfR + 0.1f * amt) * norm - std::tanh(0.1f * amt) * norm;
+        } else if (p.analogSat == AnalogSat::Tube) { // a triode stage: the two halves of the wave bend differently -> even harmonics, round and full
+            auto tube = [amt](float x) {
+                const float k = 1.0f + 3.0f * amt, bias = 0.25f * amt;
+                const float y = x + bias;
+                const float s = y >= 0.0f ? std::tanh(k * y) : std::tanh(0.6f * k * y) / 0.6f;
+                const float s0 = std::tanh(k * bias);
+                return (s - s0) / std::tanh(k);
+            };
+            l = tube(l); r = tube(r);
+            const float c = 1.0f - std::exp(-2.0f * (float)M_PI * (18000.0f - 6000.0f * amt) / sr);
+            tapeL += (l - tapeL) * c; tapeR += (r - tapeR) * c; l = tapeL; r = tapeR;
+        } else if (p.analogSat == AnalogSat::Console) { // a mixing desk pushed: gentle, mostly odd harmonics, keeps the top
+            auto desk = [amt](float x) {
+                const float g = 1.0f + 2.5f * amt, y = std::clamp(g * x, -1.5f, 1.5f);
+                return (y - y * y * y * (4.0f / 27.0f)) / (1.0f - 4.0f / 27.0f) / g * (1.0f + 0.4f * amt);
+            };
+            l = desk(l); r = desk(r);
+        } else { // warm: a lift in the lows going in, soft clip, rolled-off top coming out (the "everything sounds better" setting)
+            const float cl = 1.0f - std::exp(-2.0f * (float)M_PI * 250.0f / sr);
+            xfL += (l - xfL) * cl; xfR += (r - xfR) * cl;
+            const float lift = 0.6f * amt, k = 1.0f + 3.5f * amt, norm = 1.0f / std::tanh(k);
+            l = std::tanh(k * (l + lift * xfL)) * norm / (1.0f + 0.5f * lift);
+            r = std::tanh(k * (r + lift * xfR)) * norm / (1.0f + 0.5f * lift);
+            const float c = 1.0f - std::exp(-2.0f * (float)M_PI * (12000.0f - 5000.0f * amt) / sr);
+            tapeL += (l - tapeL) * c; tapeR += (r - tapeR) * c; l = tapeL; r = tapeR;
         }
     }
 
@@ -941,7 +969,7 @@ private: std::array<Crossover, 2> split; SVF sideHp;
     bool snapScene = true, phaseResetPending = false;
     TextureParams texNow {};
     Fx fxUnit; float lastFilterHz = 400.0f;
-    BodyNoise noise; std::array<float, MD_Count> macroOff {};
+    BodyNoise noise; StereoHarmonics stereoHarm; std::array<float, MD_Count> macroOff {};
     int scopeW = 0; float peakL = 0, peakR = 0;
     std::array<std::array<float, 4>, 2> ladder {}; float accentEnv = 0, accentCharge = 0; int pingLeft = 0;
     float gritDv = 0; ChainOrder chain = defaultChain(); int chainCode = 0; bool chainDirty = true;

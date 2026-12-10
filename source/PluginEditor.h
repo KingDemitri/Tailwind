@@ -369,7 +369,7 @@ private:
     void showPage(int page);
     void jumpTo(int block);
     std::map<int, Panel*> blockPanels; // block id (or -1 sub, -2 split, -3 eq) -> its panel
-    int currentPage = 0;
+    int currentPage = 0, seenPresetLoads = 0;
     struct ActivitySpy : juce::MouseListener {
         std::function<void()> onDown;
         void mouseDown(const juce::MouseEvent&) override { if (onDown) onDown(); }

@@ -44,7 +44,7 @@ struct Biquad
     float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
     float tick(float x) { const float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
     void reset() { z1 = z2 = 0; }
-    void set(int type, float f, float q, float db, float sr) // 0 low shelf, 1 bell, 2 high shelf, 3 low-pass
+    void set(int type, float f, float q, float db, float sr) // 0 low shelf, 1 bell, 2 high shelf, 3 low-pass, 4 high-pass
     {
         f = std::clamp(f, 10.0f, 0.45f * sr);
         const float A = std::pow(10.0f, db / 40.0f), w = 2.0f * (float)M_PI * f / sr, cw = std::cos(w), sw = std::sin(w);
@@ -55,6 +55,9 @@ struct Biquad
         } else if (type == 3) {
             const float al = sw / (2 * q);
             B0 = (1 - cw) / 2; B1 = 1 - cw; B2 = (1 - cw) / 2; A0 = 1 + al; A1 = -2 * cw; A2 = 1 - al;
+        } else if (type == 4) {
+            const float al = sw / (2 * q);
+            B0 = (1 + cw) / 2; B1 = -(1 + cw); B2 = (1 + cw) / 2; A0 = 1 + al; A1 = -2 * cw; A2 = 1 - al;
         } else {
             const float al = sw / 2 * std::sqrt(2.0f), sA = 2 * std::sqrt(A) * al;
             if (type == 0) {

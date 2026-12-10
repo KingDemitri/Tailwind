@@ -420,7 +420,7 @@ void TailformProcessor::loadFactoryPreset(int index)
     editScene = 0; scenesDirty = true; measuredHash = lastHash = 0;
     presetName = fp.name;
     factoryIndex = index;
-    ++stateVersion;
+    ++stateVersion; ++presetLoads;
     if (historyPos >= 0) captureIfChanged(true);
 }
 
@@ -438,7 +438,7 @@ void TailformProcessor::initPreset()
     editScene = 0;
     presetName = "Init";
     factoryIndex = -1;
-    ++stateVersion;
+    ++stateVersion; ++presetLoads;
     if (historyPos >= 0) captureIfChanged(true);
 }
 
@@ -470,7 +470,7 @@ bool TailformProcessor::loadUserPreset(const juce::File& file)
         loadingUserPreset = false;
         presetName = file.getFileNameWithoutExtension();
         factoryIndex = -1;
-        ++stateVersion;
+        ++stateVersion; ++presetLoads;
         captureIfChanged(true);
         return true;
     }

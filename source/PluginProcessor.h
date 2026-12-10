@@ -82,6 +82,7 @@ public:
     bool canUndoTexture() const { return canUndo(); }
 
     // ---- undo / redo (message thread). Every edit gesture becomes one step; ~1000 steps are kept.
+    std::atomic<int> presetLoads { 0 }; // the editor jumps back to MAIN when this changes
     bool undo();
     bool redo();
     bool canUndo() const { return historyPos > 0; }

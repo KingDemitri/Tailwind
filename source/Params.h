@@ -148,6 +148,15 @@ inline const std::vector<ExtraParam>& extraParams()
         fl("warpA", "Warp A Amount", 0, 1, 0, 0, "", [](const P& p) { return p.warpA; }, [](P& p, float x) { p.warpA = x; });
         ch("warpBMode", "Warp B", warps, 0, [](const P& p) { return (float)p.warpBMode; }, [](P& p, float x) { p.warpBMode = (int)std::lround(x); });
         fl("warpB", "Warp B Amount", 0, 1, 0, 0, "", [](const P& p) { return p.warpB; }, [](P& p, float x) { p.warpB = x; });
+        // ---- stereo harmonics
+        ch("shMode", "Harmonics Mode", { "Off", "Mid", "Stereo", "Side" }, 0, [](const P& p) { return (float)(int)p.sh.mode; }, [](P& p, float x) { p.sh.mode = (tf::SHMode)(int)std::lround(x); });
+        ch("shType", "Harmonics Type", { "2nd/3rd", "Even/Odd", "Crunchy" }, 0, [](const P& p) { return (float)(int)p.sh.type; }, [](P& p, float x) { p.sh.type = (tf::SHType)(int)std::lround(x); });
+        fl("shAmount", "Harmonics Amount", 0, 1, 0.5f, 0, "", [](const P& p) { return p.sh.amount; }, [](P& p, float x) { p.sh.amount = x; });
+        fl("shFreq", "Harmonics From Below", 40, 400, 150, 120, "Hz", [](const P& p) { return p.sh.freq; }, [](P& p, float x) { p.sh.freq = x; });
+        fl("shMidSide", "Harmonics Mid/Side", 0, 1, 0.5f, 0, "", [](const P& p) { return p.sh.midSide; }, [](P& p, float x) { p.sh.midSide = x; });
+        fl("shTone", "Harmonics Dampen", 200, 8000, 3000, 1500, "Hz", [](const P& p) { return p.sh.tone; }, [](P& p, float x) { p.sh.tone = x; });
+        fl("shCompress", "Harmonics Compress", 0, 1, 0.3f, 0, "", [](const P& p) { return p.sh.compress; }, [](P& p, float x) { p.sh.compress = x; });
+        fl("shLevel", "Harmonics Level", -20, 20, 0, 0, "dB", [](const P& p) { return p.sh.levelDb; }, [](P& p, float x) { p.sh.levelDb = x; });
         ch("quality", "Quality", { "Normal", "HQ (4x)" }, 0, [](const P& p) { return p.hq ? 1.0f : 0.0f; }, [](P& p, float x) { p.hq = x > 0.5f; });
 
         // processing order (one integer per order) + each block's on/off dot
@@ -276,7 +285,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 
     // ---- analog
     fl(ids::analogDrift, "Analog Drift", 0, 1, 0);
-    ch(ids::analogSat, "Saturation", { "Off", "Tape", "Transformer" }, 0);
+    ch(ids::analogSat, "Saturation", { "Off", "Tape", "Transformer", "Tube", "Console", "Warm" }, 0);
     fl(ids::analogAmount, "Saturation Amount", 0, 1, 0.5f);
     // ---- FX page
     ch(ids::phaserMode, "Phaser", { "Off", "Free", "Synced", "Filter curve" }, 0);

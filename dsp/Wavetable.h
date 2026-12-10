@@ -227,6 +227,14 @@ inline void buildTable(WaveTable& wt, const TableDef& def, int nFrames = 32)
 }
 
 // All built-in tables, built once per process and shared read-only by every instance.
+// the menu number of a built-in table, by name (menu numbers skip the Custom slot at 10)
+inline int tableMenuIndex(const char* name)
+{
+    const auto& d = builtinTables();
+    for (int i = 0; i < (int)d.size(); ++i) if (std::string(d[(size_t)i].name) == name) return i >= 10 ? i + 1 : i;
+    return 0;
+}
+
 class TableBank
 {
 public:

@@ -409,6 +409,36 @@ int main(int argc, char** argv)
         CHECK(mag(hi, f0) - mag(hi, 1.5 * f0) > 40, "new table aliases");
     }
 
+    // 23) stereo harmonics: Side mode puts harmonics only in the sides, the fundamental is untouched; every saturation mode is sane
+    {
+        auto run = [](std::function<void(tf::Params&)> setup, std::vector<float>& L, std::vector<float>& R) {
+            tf::Engine e; e.prepare(48000); e.setTransport(120, false, 0);
+            auto& q = e.p; q.subLevel = 0; q.click = 0; q.glue = 0; q.monoBelow = 0; q.punchSemis = 0; q.sustain = 1; q.bite = 0; q.width = 0;
+            q.drive = tf::Lane{ { 0, 0.0f } }; q.unison = 1; q.toneLowCut = 20; q.filterMode = tf::FilterMode::Off; q.table = 6; q.morph = tf::Lane{ { 0, 0.0f } };
+            q.analogSat = tf::AnalogSat::Off;
+            setup(q);
+            e.noteOn(33, 1); L.assign(48000, 0); R.assign(48000, 0); e.process(L.data(), R.data(), 48000);
+        };
+        auto rms = [](const std::vector<float>& x) { double s = 0; for (size_t i = 12000; i < x.size(); ++i) s += (double)x[i] * x[i]; return std::sqrt(s / (double)(x.size() - 12000)); };
+        std::vector<float> L, R;
+        run([](tf::Params&) {}, L, R);
+        std::vector<float> side(L.size()); for (size_t i = 0; i < L.size(); ++i) side[i] = 0.5f * (L[i] - R[i]);
+        const double dry = rms(L), drySide = rms(side);
+        run([](tf::Params& q) { q.sh.mode = tf::SHMode::Side; q.sh.amount = 0.8f; }, L, R);
+        std::vector<float> mid(L.size()); for (size_t i = 0; i < L.size(); ++i) { side[i] = 0.5f * (L[i] - R[i]); mid[i] = 0.5f * (L[i] + R[i]); }
+        std::printf("stereo harmonics (Side): side %.1f dB rel. sub (was %.1f), mid change %.2f dB\n",
+                    20 * std::log10(rms(side) / dry + 1e-12), 20 * std::log10(drySide / dry + 1e-12), 20 * std::log10(rms(mid) / dry));
+        CHECK(rms(side) > dry * 0.05 && drySide < dry * 0.01, "stereo harmonics added nothing to the sides");
+        CHECK(std::abs(20 * std::log10(rms(mid) / dry)) < 1.0, "stereo harmonics changed the fundamental");
+        for (auto m : { tf::AnalogSat::Tape, tf::AnalogSat::Transformer, tf::AnalogSat::Tube, tf::AnalogSat::Console, tf::AnalogSat::Warm }) {
+            run([m](tf::Params& q) { q.analogSat = m; q.analogAmount = 1.0f; }, L, R);
+            const double db = 20 * std::log10(rms(L) / dry);
+            bool finite = true; for (float v : L) finite &= std::isfinite(v);
+            std::printf("saturation mode %d at full: %+.1f dB\n", (int)m, db);
+            CHECK(finite && db > -3 && db < 8, "a saturation mode is broken or far too loud");
+        }
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;
