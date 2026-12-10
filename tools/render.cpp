@@ -95,6 +95,14 @@ static std::vector<Note> patternRaw(const std::string& cat, const std::string& n
             s.push_back({ beat + k * 0.25f, 0.2f, beat % 8 >= 6 ? 26 : 24, k == 1 ? 0.95f : 0.7f });
         return s;
     }
+    if (cat == "KOAN SOUND") { // matches the reference clips' register and rhythm
+        std::vector<Note> s;
+        if (name.find("Reflex") != std::string::npos) { const int nn[8] = { 31, 31, 34, 31, 29, 31, 36, 31 };
+            for (int i = 0; i < 20; ++i) s.push_back({ i * 0.8f, 0.45f, nn[i % 8], 1 }); return s; }
+        const int nn[8] = { 33, 33, 36, 31, 33, 38, 36, 31 };
+        for (int i = 0; i < 8; ++i) s.push_back({ i * 2.0f, 2.3f, nn[i], 1 }); // overlapping: legato slides
+        return s;
+    }
     if (cat == "HARDSTYLE") {
         std::vector<Note> s;
         if (name.find("Reverse") != std::string::npos) { for (int b = 0; b < 16; ++b) s.push_back({ b + 0.5f, 0.5f, b % 8 < 4 ? 26 : 29, 1 }); return s; }
