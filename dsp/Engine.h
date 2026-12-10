@@ -225,6 +225,7 @@ struct Params
     // noise inside the body (goes through grit, filter, comb with everything else)
     float noiseLevel = 0.0f; NoiseColor noiseColor = NoiseColor::White; float noiseMorph = 0.0f;
     float noiseBurst = 0.0f, noiseBurstTime = 0.03f;
+    float noiseLowCut = 20.0f, noiseHighCut = 20000.0f; // band the noise (20 Hz / 20 kHz = open)
 
     // transient layer: a one-shot at each note start
     bool  transOn = false; int transType = 0; float transLevel = 0.5f, transPitch = 0.0f, transDecay = 1.0f; bool transClean = true;
@@ -362,6 +363,7 @@ public:
     {
         active = false; env = 0; held.clear();
         for (auto& f : hpf) f.reset();
+        nzHp.reset(); nzLp.reset();
         for (auto& f : pk) f.reset();
         for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
@@ -573,7 +575,10 @@ public:
                 if (p.noiseLevel > 0.0f || p.noiseBurst > 0.0f) {
                     const float lvl = p.noiseLevel * (1.0f - p.noiseMorph + p.noiseMorph * morph)
                                     + p.noiseBurst * std::exp(-t / std::max(p.noiseBurstTime, 1e-3f));
-                    const float nz = noise.tick((int)p.noiseColor, f0) * lvl;
+                    float nz = noise.tick((int)p.noiseColor, f0) * lvl;
+                    float nlp, nbp, nhp;
+                    if (p.noiseLowCut > 25.0f) { if ((s & 15) == 0) nzHp.set(p.noiseLowCut, 0.707f, sr); nzHp.tick(nz, nlp, nbp, nhp); nz = nhp; }
+                    if (p.noiseHighCut < 19000.0f) { if ((s & 15) == 0) nzLp.set(p.noiseHighCut, 0.707f, sr); nzLp.tick(nz, nlp, nbp, nhp); nz = nlp; }
                     tl += nz; tr += nz;
                 }
 
@@ -957,7 +962,7 @@ private:
     float env = 0, vel = 1, t = 0, tPunch = 0, cur = 36, target = 36, bend = 0, modWheel = 0;
     double bpm = 120.0, blockPpq = 0.0, freeT = 0.0; bool hostPlaying = false; int64_t transportSamples = 0;
     double subPhase = 0; std::array<double, 7> uPhase {}, uPhaseB {};
-    std::array<SVF, 2> hpf, pk, pk2; std::array<Comb, 2> comb; GritUnit gritUnitA, gritUnitB;
+    std::array<SVF, 2> hpf, pk, pk2; SVF nzHp, nzLp; std::array<Comb, 2> comb; GritUnit gritUnitA, gritUnitB;
 public:
     std::unique_ptr<AmpUnit> ampUnit { std::make_unique<AmpUnit>() }; // the plugin hands it custom cabinet IRs
 private: std::array<Crossover, 2> split; SVF sideHp;

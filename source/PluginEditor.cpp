@@ -1622,6 +1622,8 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     lnoise->add(knob("noiseMorph", "Follow"), K);
     lnoise->add(knob("noiseBurst", "Burst"), K);
     lnoise->add(knob("noiseBurstTime", "Burst Time"), K);
+    lnoise->add(knob("noiseLowCut", "Low Cut"), K);
+    lnoise->add(knob("noiseHighCut", "High Cut"), K);
     auto* ltr = mkPanel("TRANSIENT", PageLayers, 1);
     ltr->addColumn({ &toggle("transOn", "ON"), &toggle("transRoute", "THROUGH FX") }, 110);
     ltr->add(choice("transType", "Hit"), 112);

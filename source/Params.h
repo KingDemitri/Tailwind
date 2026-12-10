@@ -102,6 +102,8 @@ inline const std::vector<ExtraParam>& extraParams()
         fl("noiseMorph", "Noise Follows Morph", 0, 1, 0, 0, "", [](const P& p) { return p.noiseMorph; }, [](P& p, float x) { p.noiseMorph = x; });
         fl("noiseBurst", "Noise Burst", 0, 1, 0, 0, "", [](const P& p) { return p.noiseBurst; }, [](P& p, float x) { p.noiseBurst = x; });
         fl("noiseBurstTime", "Noise Burst Time", 2, 300, 30, 40, "ms", [](const P& p) { return p.noiseBurstTime * 1000.0f; }, [](P& p, float x) { p.noiseBurstTime = x * 0.001f; });
+        fl("noiseLowCut", "Noise Low Cut", 20, 2000, 20, 200, "Hz", [](const P& p) { return p.noiseLowCut; }, [](P& p, float x) { p.noiseLowCut = x; });
+        fl("noiseHighCut", "Noise High Cut", 500, 20000, 20000, 4000, "Hz", [](const P& p) { return p.noiseHighCut; }, [](P& p, float x) { p.noiseHighCut = x; });
         // ---- transient layer
         bo("transOn", "Transient On", false, [](const P& p) { return p.transOn ? 1.0f : 0.0f; }, [](P& p, float x) { p.transOn = x > 0.5f; });
         ch("transType", "Transient", { "Punch", "Click", "Snap", "Thump", "Tick", "Hard Punch", "Your sample" }, 0,

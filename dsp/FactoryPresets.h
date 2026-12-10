@@ -607,19 +607,19 @@ inline std::vector<FactoryPreset> factoryPresets()
 
     // ---- NOISE
     { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.2f} }; p.unison = 1; p.toneLevel = 0.15f; p.punchSemis = 5; p.punchTime = 0.03f;
-      p.noiseLevel = 0.6f; p.noiseColor = NoiseColor::White; p.filterMode = FilterMode::Comb; p.combFb = 0.92f; p.keyTrack = 1; p.filterHz = Lane{ {0, 65.4f} };
+      p.noiseLevel = 0.6f; p.noiseColor = NoiseColor::White; p.noiseLowCut = 60; p.noiseHighCut = 9000; p.filterMode = FilterMode::Comb; p.combFb = 0.92f; p.keyTrack = 1; p.filterHz = Lane{ {0, 65.4f} };
       p.drive = Lane{ {0, 0.3f} }; p.sustain = 0.85f; p.decay = 2.5f;
       add("NOISE", "Pitched Noise", p); }
     { Params p = base(); p.table = 6; p.morph = Lane{ {0, 0.4f} }; p.unison = 3; p.detuneCents = 10; p.toneLevel = 0.5f; p.punchSemis = 4; p.punchTime = 0.04f;
-      p.noiseBurst = 0.8f; p.noiseBurstTime = 0.05f; p.noiseColor = NoiseColor::Pink; p.noiseLevel = 0.08f;
+      p.noiseBurst = 0.8f; p.noiseBurstTime = 0.05f; p.noiseColor = NoiseColor::Pink; p.noiseLevel = 0.08f; p.noiseLowCut = 400; p.noiseHighCut = 9000; // breath above the body, not in it
       p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 2500}, {0.4f, 700, -1} }; p.filterQ = 2; p.splitHz = 120; p.sustain = 0.8f;
       add("NOISE", "Breath Bass", p); }
     { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.3f} }; p.unison = 1; p.toneLevel = 0.4f; p.punchSemis = 7; p.punchTime = 0.04f;
-      p.noiseLevel = 0.5f; p.noiseColor = NoiseColor::Metallic; p.noiseMorph = 0.6f; p.morph = Lane{ {0, 0.8f}, {1.0f, 0.2f, -1} };
+      p.noiseLevel = 0.5f; p.noiseColor = NoiseColor::Metallic; p.noiseMorph = 0.6f; p.noiseLowCut = 1500; p.noiseHighCut = 12000; p.morph = Lane{ {0, 0.8f}, {1.0f, 0.2f, -1} };
       p.drive = Lane{ {0, 0.35f} }; p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 1200} }; p.filterQ = 2; p.splitHz = 130; p.sustain = 0.85f;
       add("NOISE", "Metal Hiss", p); }
     { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.15f} }; p.unison = 1; p.toneLevel = 0.45f; p.punchSemis = 8; p.punchTime = 0.05f;
-      p.noiseLevel = 0.5f; p.noiseColor = NoiseColor::Crackle; p.analogSat = AnalogSat::Tape; p.analogAmount = 0.6f; p.analogDrift = 0.4f;
+      p.noiseLevel = 0.5f; p.noiseColor = NoiseColor::Crackle; p.noiseLowCut = 800; // crackle stays off the sub p.analogSat = AnalogSat::Tape; p.analogAmount = 0.6f; p.analogDrift = 0.4f;
       p.drive = Lane{ {0, 0.2f} }; p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 3500} }; p.filterQ = 0.8f; p.sustain = 0.85f; p.decay = 3;
       add("NOISE", "Crackle Sub", p); }
 
@@ -827,7 +827,7 @@ inline std::vector<FactoryPreset> factoryPresets()
           p.drive = Lane{ {0, 0.85f} }; p.gritType = GritType::Muff; p.gritTone = 0.65f; p.bite = 0.4f; p.splitHz = 150;
           p.blockOn[BlkGritB] = true; p.grit2Type = GritType::OdLed; p.grit2Drive = 0.4f; p.grit2Mix = 0.6f;
           p.filterMode = FilterMode::BandPass; p.filterHz = Lane{ {0, 3400}, {0.25f, 1600, -1} }; p.filterQ = 0.8f;
-          p.noiseBurst = 0.4f; p.noiseBurstTime = 0.04f; p.noiseColor = NoiseColor::Pink;
+          p.noiseBurst = 0.4f; p.noiseBurstTime = 0.04f; p.noiseColor = NoiseColor::Pink; p.noiseLowCut = 1500;
           p.analogSat = AnalogSat::Tape; p.analogAmount = 0.35f; p.monoBelow = 200; p.hq = true;
           p.sustain = 0.25f; p.decay = 0.35f; p.release = 0.06f; p.glue = 0.6f;
           add("KOAN SOUND", "Reflex Drop", p); }
