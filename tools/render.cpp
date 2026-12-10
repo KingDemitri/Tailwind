@@ -111,6 +111,11 @@ static std::vector<Note> patternRaw(const std::string& cat, const std::string& n
         for (int b = 0; b < 16; ++b) s.push_back({ (float)b, fc ? 0.85f : 0.7f, fc ? mel[b % 8] : 29, 1 });
         return s;
     }
+    if (cat == "GRIME & NEURO") { // two-bar notes so the slow movement shows, one 1/8 bar for articulation
+        std::vector<Note> s; const int nn[4] = { 29, 29, 32, 27 };
+        for (int b = 0; b < 4; ++b) s.push_back({ b * 4.0f, 3.9f, nn[b] + (name.find("Grime") != std::string::npos ? 7 : 0), 1 });
+        return s;
+    }
     if (cat == "HARDSTYLE") {
         std::vector<Note> s;
         if (name.find("Reverse") != std::string::npos) { for (int b = 0; b < 16; ++b) s.push_back({ b + 0.5f, 0.5f, b % 8 < 4 ? 26 : 29, 1 }); return s; }

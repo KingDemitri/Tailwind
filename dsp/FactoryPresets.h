@@ -394,6 +394,73 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 400}, {4.0f, 3000, -2} }; p.filterQ = 0.9f;
       p.fx.chorusMix = 0.5f; p.fx.spaceMix = 0.5f; p.fx.spaceDecay = 8; p.fx.spaceDuck = 0.7f; p.splitHz = 120; p.sustain = 0.95f; p.release = 0.6f;
       add("WAVE", "Wave Supersaw", p); }
+    // wave reeses matched against the tracks you sent. What they share: a mono sub, a sustained body centred ~500-750 Hz
+    // that moves slowly (0.2-0.6 Hz: a two-bar sweep), slow detune phasing (0.2-1.6 Hz beats, so only a few cents),
+    // and wide low mids and top (side within -1..-5 dB of mid above 250 Hz)
+    auto slowLoop = [](Lane& l) { l.loop = true; l.sync = true; l.freeRun = true; };
+    { Params p = base(); // Silk Road Assassins, Split Matter: everything moves together on one slow two-bar cycle
+      p.table = 6; p.morph = Lane{ {0, 0.35f}, {4.0f, 0.65f, -1}, {8.0f, 0.35f, 1} }; slowLoop(p.morph);
+      p.unison = 5; p.detuneCents = 6; p.width = 1.0f; p.toneLevel = 0.85f; p.punchSemis = 0; p.glideTime = 0.15f; p.legato = true;
+      p.drive = Lane{ {0, 0.45f} }; p.gritType = GritType::OdSilicon; p.splitHz = 120;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 800}, {4.0f, 2600, -1}, {8.0f, 800, 1} }; slowLoop(p.filterHz); p.filterQ = 1.5f;
+      p.analogSat = AnalogSat::Transformer; p.analogAmount = 0.4f; p.analogDrift = 0.3f; p.fx.chorusMix = 0.25f;
+      p.monoBelow = 120; p.sustain = 1.0f; p.release = 0.4f; p.glue = 0.3f;
+      add("WAVE", "Ruin Phase", p); }
+    { Params p = base(); // Familiars: the same reese chopped in 1/16ths, the sub left whole
+      p.table = 6; p.morph = Lane{ {0, 0.5f} }; p.unison = 5; p.detuneCents = 7; p.width = 1.0f; p.toneLevel = 0.7f; p.glideTime = 0.1f; p.legato = true;
+      p.drive = Lane{ {0, 0.6f} }; p.gritType = GritType::Muff; p.gritTone = 0.65f; p.splitHz = 120;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 6000}, {0.2f, 300, -2}, {0.25f, 6000} }; slowLoop(p.filterHz); p.filterQ = 1.2f;
+      p.analogSat = AnalogSat::Transformer; p.analogAmount = 0.4f; p.ampLane = Lane{ {0, 1.0f}, {0.18f, 0.35f, -2}, {0.25f, 1.0f} }; slowLoop(p.ampLane); // the chop; the floor keeps the sub rolling
+      p.monoBelow = 120; p.sustain = 1.0f; p.release = 0.3f; p.glue = 0.3f;
+      add("WAVE", "Ruin Gate", p); }
+    { Params p = base(); // Vessel: brighter, in 1/8 triplets
+      p.table = 6; p.morph = Lane{ {0, 0.85f} }; p.unison = 5; p.detuneCents = 8; p.width = 1.0f; p.toneLevel = 0.7f; p.glideTime = 0.1f; p.legato = true;
+      p.drive = Lane{ {0, 0.65f} }; p.gritType = GritType::Muff; p.gritTone = 0.6f; p.splitHz = 120;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 6000}, {0.22f, 1200, -1}, {0.3f, 500, -1}, {1.0f / 3.0f, 6000} }; slowLoop(p.filterHz); p.filterQ = 1.3f;
+      p.analogSat = AnalogSat::Tape; p.analogAmount = 0.4f; p.ampLane = Lane{ {0, 1.0f}, {0.25f, 0.4f, -2}, {1.0f / 3.0f, 1.0f} }; slowLoop(p.ampLane);
+      p.monoBelow = 120; p.sustain = 1.0f; p.release = 0.3f; p.glue = 0.3f;
+      add("WAVE", "Vessel Triplets", p); }
+    { Params p = base(); // the airy ones (Klasey Jones, Sorsari, Social Sport): a big mono sub, a soft formant body drifting over two bars
+      p.table = 6; p.morph = Lane{ {0, 0.35f}, {4.0f, 0.7f, -1}, {8.0f, 0.35f, 1} }; slowLoop(p.morph);
+      p.oscBOn = true; p.oscBTable = 7; p.oscBMorph = 0.4f; p.oscBFollow = 1.0f; p.oscBLevel = 0.5f; p.oscBUnison = 3; p.oscBDetune = 9;
+      p.drive = Lane{ {0, 0.3f} }; p.gritType = GritType::OdSilicon;
+      p.unison = 7; p.detuneCents = 7; p.width = 1.0f; p.toneLevel = 0.6f; p.subLevel = 1.0f; p.glideTime = 0.15f; p.legato = true;
+      p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 1800}, {4.0f, 4500, -1}, {8.0f, 1800, 1} }; slowLoop(p.filterHz); p.filterQ = 0.9f;
+      p.fx.chorusMix = 0.5f; p.fx.spaceMix = 0.35f; p.fx.spaceDecay = 5; p.fx.spaceDuck = 0.8f;
+      p.analogSat = AnalogSat::Warm; p.analogAmount = 0.3f; p.monoBelow = 130; p.splitHz = 120; p.sustain = 1.0f; p.release = 0.5f; p.glue = 0.25f;
+      add("WAVE", "Air Wave", p); }
+    { Params p = base(); // Lilac.exe: smooth and tonal (68% harmonic), the octave up blended in, heavy 60-250 Hz, a soft top
+      p.table = 1; p.morph = Lane{ {0, 0.6f}, {1.0f, 0.85f, -1}, {2.0f, 0.6f, 1} };
+      p.drive = Lane{ {0, 0.35f} }; p.gritType = GritType::OdSilicon; p.splitHz = 110; slowLoop(p.morph);
+      p.unison = 3; p.detuneCents = 5; p.width = 0.7f; p.toneLevel = 0.7f; p.toneLowCut = 40; p.glideTime = 0.1f; p.legato = true;
+      p.oscBOn = true; p.oscBTable = 1; p.oscBMorph = 0.5f; p.oscBSemi = 12; p.oscBLevel = 0.45f; p.oscBUnison = 1;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 2000}, {1.0f, 4000, -1}, {2.0f, 2000, 1} }; slowLoop(p.filterHz); p.filterQ = 1.0f;
+      p.analogSat = AnalogSat::Warm; p.analogAmount = 0.45f; p.fx.chorusMix = 0.2f;
+      p.monoBelow = 110; p.sustain = 1.0f; p.release = 0.3f; p.glue = 0.3f;
+      add("WAVE", "Lilac Glide", p); }
+
+    // ---- GRIME & NEURO, matched against Slick (Divine VIP), Skee Mask (Reviver bootleg) and Sorza (Hiding in the Sea)
+    { Params p = base(); // grime: sits an octave up (C2), the fundamental carries it, the pulse width drifts over two bars, wide mids
+      p.table = 9; p.morph = Lane{ {0, 0.2f}, {4.0f, 0.7f, -1}, {8.0f, 0.2f, 1} }; slowLoop(p.morph);
+      p.unison = 3; p.detuneCents = 8; p.width = 0.9f; p.toneLevel = 0.65f; p.subLevel = 0.45f; p.glideTime = 0.06f; p.legato = true;
+      p.drive = Lane{ {0, 0.65f} }; p.gritType = GritType::Muff; p.gritTone = 0.55f; p.splitHz = 100;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 2600} }; p.filterQ = 1.0f;
+      p.analogSat = AnalogSat::Tube; p.analogAmount = 0.35f; p.monoBelow = 100; p.sustain = 1.0f; p.release = 0.15f; p.glue = 0.35f;
+      add("GRIME & NEURO", "Divine Grime", p); }
+    { Params p = base(); // Skee Mask-style neuro: dead-mono sub, the mids rearticulated in 1/16ths, a slow drift underneath
+      p.table = 8; p.morph = Lane{ {0, 0.3f}, {4.0f, 0.6f, -1}, {8.0f, 0.3f, 1} }; slowLoop(p.morph);
+      p.unison = 3; p.detuneCents = 6; p.width = 0.8f; p.toneLevel = 0.65f; p.glideTime = 0.05f; p.legato = true;
+      p.drive = Lane{ {0, 0.6f} }; p.gritType = GritType::Muff; p.gritTone = 0.55f; p.splitHz = 150;
+      p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 3000}, {0.2f, 350, -2}, {0.25f, 3000} }; slowLoop(p.filterHz); p.filterQ = 2.0f;
+      p.monoBelow = 150; p.sustain = 1.0f; p.release = 0.15f; p.glue = 0.4f;
+      add("GRIME & NEURO", "Reviver Neuro", p); }
+    { Params p = base(); // Sorza: a talking formant that opens and closes every two beats, wide
+      p.table = 7; p.morph = Lane{ {0, 0.2f}, {1.0f, 0.8f, -1}, {2.0f, 0.2f, 1} }; slowLoop(p.morph);
+      p.unison = 5; p.detuneCents = 7; p.width = 1.0f; p.toneLevel = 0.65f; p.glideTime = 0.08f; p.legato = true;
+      p.drive = Lane{ {0, 0.5f} }; p.gritType = GritType::OdSilicon; p.splitHz = 120;
+      p.filterMode = FilterMode::BandPass; p.filterHz = Lane{ {0, 450}, {1.0f, 1400, -1}, {2.0f, 450, 1} }; slowLoop(p.filterHz); p.filterQ = 1.2f;
+      p.monoBelow = 120; p.sustain = 1.0f; p.release = 0.2f; p.glue = 0.35f;
+      add("GRIME & NEURO", "Sea Neuro", p); }
 
     // ---- TEXTURE (the top layer on show; load your own sample into any of them)
     { Params p = base(); p.table = 0; p.morph = Lane{ {0, 0.3f} }; p.punchSemis = 9; p.punchTime = 0.05f; p.toneLevel = 0.35f; p.unison = 1; p.filterMode = FilterMode::Off;
@@ -540,6 +607,22 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.drive = Lane{ {0, 0.65f} }; p.gritType = GritType::OdLed; p.bite = 0.7f; p.splitHz = 100; p.transOn = true; p.transType = 2; p.transLevel = 0.3f;
       p.filterMode = FilterMode::Off; p.glue = 0.75f; p.sustain = 0.8f; p.decay = 1.6f;
       add("BAILE FUNK", "Funk Clip 808", p); }
+    // matched against the two baile tracks you sent: octave-doubled 808s, very distorted (only ~23-35% tonal),
+    // the top bright (1-4 kHz about level with 250-500 Hz) and fairly wide (side -2..-5 dB), the sub mono
+    { Params p = base(); // Gasolina edit: short, clipped bursts with the octave on top
+      p.table = 2; p.morph = Lane{ {0, 0.6f} }; p.unison = 1; p.toneLevel = 0.6f; p.punchSemis = 12; p.punchTime = 0.03f; p.legato = false;
+      p.oscBOn = true; p.oscBTable = 2; p.oscBMorph = 0.6f; p.oscBSemi = 12; p.oscBLevel = 0.5f; p.oscBUnison = 3; p.oscBDetune = 12;
+      p.drive = Lane{ {0, 0.9f} }; p.gritType = GritType::Classic; p.gritTone = 0.7f; p.splitHz = 110; p.toneLowCut = 160; // the reference leaves 120-250 Hz to the sub
+      p.filterMode = FilterMode::Off; p.width = 0.7f; p.monoBelow = 110;
+      p.sustain = 0.0f; p.decay = 0.5f; p.release = 0.04f; p.glue = 0.5f;
+      add("BAILE FUNK", "Gasolina 808", p); }
+    { Params p = base(); // the satononono remix: long, bright and buzzing, with a fast 1/16 wobble in the pitch
+      p.table = 9; p.morph = Lane{ {0, 0.5f} }; p.unison = 3; p.detuneCents = 9; p.width = 0.8f; p.toneLevel = 0.65f; p.punchSemis = 10; p.punchTime = 0.03f; p.legato = false;
+      p.drift = Lane{ {0, 0.0f}, {0.125f, 0.35f, -1}, {0.25f, 0.0f, 1} }; p.drift.loop = true; p.drift.sync = true; p.drift.freeRun = true;
+      p.drive = Lane{ {0, 0.8f} }; p.gritType = GritType::Muff; p.gritTone = 0.8f; p.splitHz = 110;
+      p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 2200} }; p.filterQ = 1.2f; p.filterGain = 1.5f;
+      p.monoBelow = 110; p.sustain = 0.7f; p.decay = 2.0f; p.release = 0.08f; p.glue = 0.45f;
+      add("BAILE FUNK", "Rebola Buzz", p); }
 
     // ---- PSY (short, identical plucks between the kicks)
     { Params p = base(); p.table = 6; p.morph = Lane{ {0, SAW} }; p.unison = 1; p.punchSemis = 0; p.toneLevel = 0.6f; p.subLevel = 0.7f; p.subOct = -1;
@@ -765,6 +848,12 @@ inline std::vector<FactoryPreset> factoryPresets()
       p.punchSemis = 26; p.punchTime = 0.022f; p.ampLane = Lane{ {0, 1.0f} }; p.sustain = 0.0f; p.decay = 3.0f; p.release = 0.08f; p.glue = 0.1f;
       p.sh.amount = 0.4f; p.analogAmount = 0.7f;
       add("808", "Spinz Crunch 808", p); }
+    { Params p = jerk(0.35f, 2500); // UK underground (stay stealing): a long C1 808 with a gritty, fairly wide top over a mono sub
+      p.ampLane = Lane{ {0, 1.0f} }; p.sustain = 0.8f; p.decay = 2.5f; p.release = 0.12f; p.punchSemis = 14; p.punchTime = 0.03f;
+      p.toneLevel = 0.85f; p.table = 1; p.morph = Lane{ {0, 0.7f} }; p.drive = Lane{ {0, 0.8f} }; p.gritType = GritType::Muff; p.gritTone = 0.6f; p.splitHz = 120;
+      p.filterHz = Lane{ {0, 7000} };
+      p.sh.mode = SHMode::Side; p.sh.type = SHType::EvenOdd; p.sh.amount = 0.45f; p.sh.freq = 120; p.monoBelow = 120; p.width = 0.6f;
+      add("808", "Stealth UG 808", p); }
     { Params p = base(); // glossy and digital: clean sine with a soft square an octave up from osc B
       p.table = 0; p.morph = Lane{ {0, 0.1f} }; p.unison = 1; p.toneLevel = 0.4f; p.punchSemis = 12; p.punchTime = 0.03f;
       p.oscBOn = true; p.oscBTable = ODD_EVEN; p.oscBMorph = 0.0f; p.oscBSemi = 12; p.oscBLevel = 0.18f;
