@@ -439,6 +439,32 @@ int main(int argc, char** argv)
         }
     }
 
+    // 24) scene motion (beat-locked chop and wobble, kept per scene) and weight (squeeze / pump)
+    {
+        auto run = [](std::function<void(tf::Params&)> setup) {
+            tf::Engine e; auto& q = e.p; q.table = 6; q.morph = tf::Lane{ { 0, 0.5f } }; q.filterMode = tf::FilterMode::LowPass24;
+            q.filterHz = tf::Lane{ { 0, 600 } }; q.punchSemis = 0; q.glue = 0; setup(q); q.scenes[0] = tf::patchFromParams(q);
+            e.prepare(48000); e.setTransport(120, true, 0); std::vector<float> L(96000), R(96000); e.noteOn(36, 1); e.process(L.data(), R.data(), 96000); return L; };
+        auto db = [](const std::vector<float>& x, int a, int b) { double s = 0; for (int i = a; i < b; ++i) s += (double)x[(size_t)i] * x[(size_t)i]; return 10 * std::log10(s / (b - a) + 1e-12); };
+        // 1/16 at 120 bpm: 125 ms steps, open for the first ~55%
+        auto c = run([](tf::Params& q) { q.motionChop = 1; q.motionRate = 2; });
+        const double on = db(c, 48000 + 300, 48000 + 3000), off = db(c, 48000 + 4000, 48000 + 5900);
+        std::printf("scene motion chop 1/16: open %.1f dB, closed %.1f dB\n", on, off);
+        CHECK(on - off > 15, "scene motion chop does not chop");
+        // per scene: a patch with chop, applied, carries it
+        { tf::Params a; a.motionChop = 0.7f; a.motionRate = 4; tf::Params b; tf::applyPatch(tf::patchFromParams(a), b);
+          CHECK(std::abs(b.motionChop - 0.7f) < 1e-6f && b.motionRate == 4, "scene motion is not stored per scene"); }
+        auto dry = run([](tf::Params&) {});
+        auto sq = run([](tf::Params& q) { q.weightMode = tf::Params::WeightMode::Squeeze; q.weightAmount = 1; });
+        const double front = db(sq, 0, 960) - db(dry, 0, 960), body = db(sq, 24000, 96000) - db(dry, 24000, 96000);
+        std::printf("weight squeeze: front %+.1f dB, body %+.1f dB (the front leads, the body leans)\n", front, body);
+        CHECK(front - body > 2 && body > -6, "weight squeeze does not shape the note");
+        auto pu = run([](tf::Params& q) { q.weightMode = tf::Params::WeightMode::Pump; q.weightAmount = 1; q.weightRate = 1; });
+        const double duck = db(pu, 48000 + 500, 48000 + 2400), back = db(pu, 48000 + 18000, 48000 + 23000);
+        std::printf("weight pump: %.1f dB just after the beat, %.1f dB late in it\n", duck, back);
+        CHECK(back - duck > 6, "weight pump does not duck on the beat");
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;

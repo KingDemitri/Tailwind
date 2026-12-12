@@ -3,6 +3,29 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cstring>
 
+namespace {
+juce::CriticalSection settingsLock;
+juce::PropertiesFile& settingsFile()
+{
+    static juce::PropertiesFile f(juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Tailform").getChildFile("settings.xml"),
+                                  [] { juce::PropertiesFile::Options o; o.storageFormat = juce::PropertiesFile::storeAsXML; o.millisecondsBeforeSaving = 0; return o; }());
+    return f;
+}
+}
+juce::var TailformSettings::get(const juce::String& key, const juce::var& def)
+{
+    const juce::ScopedLock sl(settingsLock);
+    auto& f = settingsFile();
+    return f.containsKey(key) ? juce::var(f.getValue(key)) : def;
+}
+void TailformSettings::set(const juce::String& key, const juce::var& value)
+{
+    const juce::ScopedLock sl(settingsLock);
+    auto& f = settingsFile();
+    f.getFile().getParentDirectory().createDirectory();
+    f.setValue(key, value); f.saveIfNeeded();
+}
+
 TailformProcessor::TailformProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "TAILFORM", createLayout())
@@ -10,6 +33,7 @@ TailformProcessor::TailformProcessor()
     refs.init(apvts);
     tf::TableBank::get(); // build shared wavetables now, not on the audio thread
     factoryList = tf::factoryPresets();
+    editorScale = TailformSettings::defaultScale(); // a saved project overrides this
     initPreset();
     startTimer(100);
 }
@@ -428,6 +452,7 @@ void TailformProcessor::initPreset()
 {
     if (historyPos >= 0) captureIfChanged(true);
     tf::Params p; // engine defaults
+    p.subOct = TailformSettings::initSubOct(); p.bendRange = (float)TailformSettings::initBendRange(); // from the logo menu
     p.drift = tf::Lane{ { 0, 0 } }; p.morph = tf::Lane{ { 0, 0.3f } };
     p.drive = tf::Lane{ { 0, 0.2f } }; p.filterHz = tf::Lane{ { 0, 400 } };
     writeParamsToState(apvts, p);

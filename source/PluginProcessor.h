@@ -20,6 +20,17 @@ inline const LaneInfo& laneInfo(int i)
     return info[i];
 }
 
+// options that apply to every instance (the logo menu), kept in Documents/Tailform/settings.xml
+struct TailformSettings
+{
+    static juce::var get(const juce::String& key, const juce::var& def);
+    static void set(const juce::String& key, const juce::var& value);
+    static int initSubOct()      { return juce::jlimit(-2, 0, (int)get("initSubOct", 0)); }
+    static int initBendRange()   { return juce::jlimit(0, 48, (int)get("initBendRange", 2)); }
+    static bool presetToMain()   { return (bool)get("presetToMain", true); }
+    static float defaultScale()  { return juce::jlimit(0.6f, 1.6f, (float)(double)get("defaultScale", 1.0)); }
+};
+
 class TailformProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:

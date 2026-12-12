@@ -104,6 +104,14 @@ inline const std::vector<ExtraParam>& extraParams()
         fl("noiseBurstTime", "Noise Burst Time", 2, 300, 30, 40, "ms", [](const P& p) { return p.noiseBurstTime * 1000.0f; }, [](P& p, float x) { p.noiseBurstTime = x * 0.001f; });
         fl("noiseLowCut", "Noise Low Cut", 20, 2000, 20, 200, "Hz", [](const P& p) { return p.noiseLowCut; }, [](P& p, float x) { p.noiseLowCut = x; });
         fl("noiseHighCut", "Noise High Cut", 500, 20000, 20000, 4000, "Hz", [](const P& p) { return p.noiseHighCut; }, [](P& p, float x) { p.noiseHighCut = x; });
+        // ---- scene motion (each scene keeps its own)
+        ch("motionRate", "Scene Motion Rate", { "1/4", "1/8", "1/16", "1/32", "1/8T", "1/16T" }, 2, [](const P& p) { return (float)p.motionRate; }, [](P& p, float x) { p.motionRate = (int)std::lround(x); });
+        fl("motionChop", "Scene Motion Chop", 0, 1, 0, 0, "", [](const P& p) { return p.motionChop; }, [](P& p, float x) { p.motionChop = x; });
+        fl("motionWobble", "Scene Motion Wobble", 0, 4, 0, 0, "oct", [](const P& p) { return p.motionWobble; }, [](P& p, float x) { p.motionWobble = x; });
+        // ---- weight
+        ch("weightMode", "Weight Mode", { "Off", "Squeeze", "Pump" }, 0, [](const P& p) { return (float)(int)p.weightMode; }, [](P& p, float x) { p.weightMode = (tf::Params::WeightMode)(int)std::lround(x); });
+        fl("weightAmount", "Weight Amount", 0, 1, 0.5f, 0, "", [](const P& p) { return p.weightAmount; }, [](P& p, float x) { p.weightAmount = x; });
+        ch("weightRate", "Weight Pump Rate", { "1/2", "1/4", "1/8" }, 1, [](const P& p) { return (float)p.weightRate; }, [](P& p, float x) { p.weightRate = (int)std::lround(x); });
         // ---- transient layer
         bo("transOn", "Transient On", false, [](const P& p) { return p.transOn ? 1.0f : 0.0f; }, [](P& p, float x) { p.transOn = x > 0.5f; });
         ch("transType", "Transient", { "Punch", "Click", "Snap", "Thump", "Tick", "Hard Punch", "Your sample" }, 0,

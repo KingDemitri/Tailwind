@@ -320,9 +320,11 @@ public:
     void tick(); // enable / disable undo + redo
     void paint(juce::Graphics&) override;
     void resized() override;
+    void mouseUp(const juce::MouseEvent&) override;
 private:
     void step(int d);
     void showMenu();
+    void showOptions();
     void saveAs();
     TailformProcessor& proc;
     juce::TextButton prev { "<" }, next { ">" }, nameBtn, saveBtn { "SAVE" }, initBtn { "INIT" };

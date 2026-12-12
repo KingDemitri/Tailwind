@@ -120,6 +120,8 @@ enum LaneId { LaneDrift = 0, LaneMorph, LaneDrive, LaneFilter, LaneScene, LaneAm
 // ---------------- scenes ----------------
 // A scene is the part of the sound that may change between "different basses": the body and its
 // grit/filter treatment. Sub, pitch and amp are the shared foundation and never morph.
+inline float smoothGate(float a, float b, float x) { const float t = std::clamp((x - a) / std::max(b - a, 1e-6f), 0.0f, 1.0f); return t * t * (3 - 2 * t); }
+
 enum SceneField {
     SF_Table = 0, SF_ToneLevel, SF_MorphOffset, SF_ToneLowCut, SF_Unison, SF_Detune, SF_Width,
     SF_Bite, SF_DriveAmount, SF_FilterMode, SF_FilterOffset, SF_FilterQ, SF_FilterGain, SF_CombFb,
@@ -127,6 +129,7 @@ enum SceneField {
     SF_TexFold, SF_TexCrush, SF_TexChop, SF_TexFxSend,
     SF_Chain, SF_GritType, SF_GritTone, SF_GritMix, SF_Grit2Drive,
     SF_OscBTable, SF_OscBLevel, SF_OscBMorph, SF_OscBMod, SF_WarpA, SF_WarpB,
+    SF_MotionRate, SF_MotionChop, SF_MotionWobble, // per-scene rhythm: chop the whole voice / wobble the filter, locked to the beat
     SF_Count
 };
 enum class Interp { Linear, Log, Nearest };
@@ -145,6 +148,7 @@ inline const SceneFieldInfo& sceneFieldInfo(int f)
         { "grit2Drive", Interp::Linear },
         { "oscBTable", Interp::Nearest }, { "oscBLevel", Interp::Linear }, { "oscBMorph", Interp::Linear }, { "oscBMod", Interp::Linear },
         { "warpA", Interp::Linear }, { "warpB", Interp::Linear },
+        { "motionRate", Interp::Nearest }, { "motionChop", Interp::Linear }, { "motionWobble", Interp::Linear },
     };
     return info[f];
 }
@@ -267,6 +271,11 @@ struct Params
 
     // master
     float glue = 0.3f, outGain = 0.8f;
+    // scene motion (also stored per scene): rate = 1/4 1/8 1/16 1/32 1/8T 1/16T
+    int motionRate = 2; float motionChop = 0.0f, motionWobble = 0.0f;
+    // weight: the bass leaning on itself. Squeeze = it compresses and breathes back per note; Pump = it ducks on the beat
+    enum class WeightMode { Off = 0, Squeeze, Pump };
+    WeightMode weightMode = WeightMode::Off; float weightAmount = 0.5f; int weightRate = 1; // Pump: 1/2 1/4 1/8
     float monoBelow = 100.0f; // Hz; side signal is high-passed here (0 = off)
 
     Lane& lane(int id)
@@ -298,6 +307,7 @@ inline ScenePatch patchFromParams(const Params& p)
     s[SF_GritType] = (float)(int)p.gritType; s[SF_GritTone] = p.gritTone; s[SF_GritMix] = p.gritMix; s[SF_Grit2Drive] = p.grit2Drive;
     s[SF_OscBTable] = (float)p.oscBTable; s[SF_OscBLevel] = p.oscBLevel; s[SF_OscBMorph] = p.oscBMorph; s[SF_OscBMod] = p.oscBMod;
     s[SF_WarpA] = p.warpA; s[SF_WarpB] = p.warpB;
+    s[SF_MotionRate] = (float)p.motionRate; s[SF_MotionChop] = p.motionChop; s[SF_MotionWobble] = p.motionWobble;
     return s;
 }
 
@@ -320,6 +330,7 @@ inline void applyPatch(const ScenePatch& s, Params& p)
     p.gritTone = s[SF_GritTone]; p.gritMix = s[SF_GritMix]; p.grit2Drive = s[SF_Grit2Drive];
     p.oscBTable = (int)std::lround(s[SF_OscBTable]); p.oscBLevel = s[SF_OscBLevel]; p.oscBMorph = s[SF_OscBMorph]; p.oscBMod = s[SF_OscBMod];
     p.warpA = s[SF_WarpA]; p.warpB = s[SF_WarpB];
+    p.motionRate = (int)std::lround(s[SF_MotionRate]); p.motionChop = s[SF_MotionChop]; p.motionWobble = s[SF_MotionWobble];
 }
 
 class Engine
@@ -368,7 +379,7 @@ public:
         for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
         gritUnitA.reset(); gritUnitB.reset(); ampUnit->reset();
-        noise.reset(); stereoHarm.reset(); for (auto& c : ladder) c.fill(0.0f); accentEnv = accentCharge = 0; pingLeft = 0;
+        noise.reset(); stereoHarm.reset(); wEnv = 0.0f; wGain = 1.0f; for (auto& c : ladder) c.fill(0.0f); accentEnv = accentCharge = 0; pingLeft = 0;
         for (auto& x : split) x.reset();
         sideHp.reset();
         texture.reset();
@@ -617,6 +628,16 @@ public:
                                     + (p.wheelDest == ModWheelDest::Grit ? 0.8f * modWheel : 0.0f), 0.0f, 1.5f);
                 float fhz = p.quickEnv ? p.qeCutoff * std::exp2(6.0f * p.qeEnvMod * std::exp(-t / std::max(p.qeDecay, 0.005f)))
                                        : p.filterHz.eval(laneTime(LaneFilter, speed));
+                // ---- scene motion: a beat-locked filter wobble and a chop of the whole voice
+                float motionGain = 1.0f;
+                if (sp[SF_MotionChop] > 0.001f || sp[SF_MotionWobble] > 0.001f) {
+                    const double mb = hostPlaying ? blockPpq + (double)transportSamples * bpm / (60.0 * sr) : freeT * bpm / 60.0;
+                    const double mph = std::fmod(mb / (double)chopRateBeats((int)std::lround(sp[SF_MotionRate])), 1.0);
+                    const float x = (float)(mph < 0 ? mph + 1 : mph);
+                    fhz *= std::exp2(sp[SF_MotionWobble] * (0.5f - 0.5f * std::cos(2.0f * (float)M_PI * x)));
+                    const float gate = smoothGate(0.0f, 0.04f, x) * (1.0f - smoothGate(0.55f, 0.62f, x));
+                    motionGain = 1.0f - sp[SF_MotionChop] + sp[SF_MotionChop] * gate;
+                }
                 fhz *= std::exp2(sp[SF_FilterOffset] + p.keyTrack * (cur - 36.0f) / 12.0f
                                  + (p.wheelDest == ModWheelDest::Filter ? 3.0f * modWheel : 0.0f)
                                  + p.accent * accentEnv * (1.2f + 1.8f * accentCharge));
@@ -632,7 +653,7 @@ public:
                 }
                 accentEnv *= accentC;
                 const float ampCurve = std::clamp(p.ampLane.eval(laneTime(LaneAmp, speed)), 0.0f, 1.0f);
-                vca = env * vel * ampCurve * (1.0f + 0.5f * p.accent * accentEnv);
+                vca = env * vel * ampCurve * motionGain * (1.0f + 0.5f * p.accent * accentEnv);
                 clk *= ampCurve;
                 if (p.transOn) {
                     const float hit = transient.tick(p.transType, p.transPitch, p.transDecay) * p.transLevel * vel;
@@ -688,6 +709,7 @@ public:
                 const float k = 1 + p.glue * 4, kn = 1.0f / std::tanh(k);
                 outL = std::tanh(k * outL) * kn; outR = std::tanh(k * outR) * kn;
             }
+            if (p.weightMode != Params::WeightMode::Off && p.weightAmount > 0.0f) applyWeight(outL, outR);
             L[s] = outL * p.outGain; R[s] = outR * p.outGain;
             scope[(size_t)scopeW] = 0.5f * (L[s] + R[s]); scopeW = (scopeW + 1) & (ScopeSize - 1);
             peakL = std::max(peakL * meterC, std::abs(L[s])); peakR = std::max(peakR * meterC, std::abs(R[s]));
@@ -977,6 +999,36 @@ private: std::array<Crossover, 2> split; SVF sideHp;
     int si0 = 0, si1 = 0, curUnison = 3, rrIndex = 0, lastRandom = -1;
     bool snapScene = true, phaseResetPending = false;
     TextureParams texNow {};
+    // ---- weight
+    float wEnv = 0.0f, wGain = 1.0f;
+    void applyWeight(float& l, float& r)
+    {
+        const float a = std::clamp(p.weightAmount, 0.0f, 1.0f);
+        float g = 1.0f;
+        if (p.weightMode == Params::WeightMode::Squeeze) {
+            // an RMS compressor slow enough to let each note's front through, then lean on the body and breathe back:
+            // attack ~25 ms, release ~180 ms, ratio up to 8:1, level made back up so it feels heavier, not quieter
+            const float x2 = 0.5f * (l * l + r * r);
+            const float att = 1.0f - std::exp(-1.0f / (0.025f * sr)), rel = 1.0f - std::exp(-1.0f / (0.18f * sr));
+            wEnv += (x2 > wEnv ? att : rel) * (x2 - wEnv);
+            const float lvlDb = 10.0f * std::log10(wEnv + 1e-9f), thr = -10.0f - 16.0f * a, ratio = 1.0f + 7.0f * a;
+            const float over = std::max(0.0f, lvlDb - thr), redDb = over * (1.0f - 1.0f / ratio);
+            const float makeup = std::max(0.0f, -8.0f - thr) * (1.0f - 1.0f / ratio); // what a typical bass level (-8 dB RMS) loses
+            g = std::pow(10.0f, (makeup - redDb) / 20.0f);
+        } else {
+            // a ghost kick on every beat (or half / eighth): the bass ducks hard at the start and swells back
+            static const float rates[3] = { 2.0f, 1.0f, 0.5f };
+            const double b = hostPlaying ? blockPpq + (double)transportSamples * bpm / (60.0 * sr) : freeT * bpm / 60.0;
+            const double ph = std::fmod(b / (double)rates[std::clamp(p.weightRate, 0, 2)], 1.0);
+            const float x = (float)(ph < 0 ? ph + 1 : ph);
+            const float duck = std::pow(1.0f - std::min(1.0f, x / 0.6f), 2.0f); // 1 at the beat, back to 0 by 60% of it
+            const float smoothIn = std::min(1.0f, x / 0.004f);                // a 4 ms ramp, so the duck doesn't click
+            g = 1.0f - 0.85f * a * duck * smoothIn;
+        }
+        wGain += 0.02f * (g - wGain);
+        l *= wGain; r *= wGain;
+    }
+
     Fx fxUnit; float lastFilterHz = 400.0f;
     BodyNoise noise; StereoHarmonics stereoHarm; std::array<float, MD_Count> macroOff {};
     int scopeW = 0; float peakL = 0, peakR = 0;

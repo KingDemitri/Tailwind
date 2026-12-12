@@ -1008,6 +1008,72 @@ inline std::vector<FactoryPreset> factoryPresets()
           add("HARDCORE KICKS", "Uptempo Kick", p); }
     }
 
+    // ---- SCENE MORPHS: every note is a different bass. Each preset rotates through four scenes that differ a lot:
+    // a plain bass, a modulated one (beat-locked filter wobble), a rolling/stuttering one (beat-locked chop),
+    // and a long, smooth one. Play repeated notes to hear them take turns.
+    {
+        auto morphs = [](const Params& base, auto change) { Params q = base; change(q); return patchFromParams(q); };
+        auto setup = [](Params& p) { p.sceneCount = 4; p.sceneNoteMode = SceneNoteMode::RoundRobin; p.sceneGlide = 0.03f; p.legato = false; };
+        { Params p = base(); // reese: plain, then wobbling, then chopped in 1/16ths and crushed, then smooth and wide
+          p.table = 6; p.morph = Lane{ {0, 0.5f} }; p.unison = 5; p.detuneCents = 12; p.width = 0.9f; p.toneLevel = 0.7f;
+          p.drive = Lane{ {0, 0.35f} }; p.gritType = GritType::OdSilicon; p.splitHz = 110;
+          p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 900} }; p.filterQ = 1.2f; p.monoBelow = 110; p.sustain = 1; p.release = 0.15f;
+          setup(p); p.scenes[0] = patchFromParams(p);
+          p.scenes[1] = morphs(p, [](Params& q) { q.motionRate = 1; q.motionWobble = 2.5f; q.filterMode = FilterMode::Peak; q.filterQ = 4; q.filterGain = 2.5f; q.filterOffsetOct = 0.3f; });
+          p.scenes[2] = morphs(p, [](Params& q) { q.motionRate = 2; q.motionChop = 0.95f; q.gritType = GritType::Muff; q.driveAmount = 1.8f; q.filterMode = FilterMode::PeakComb; q.combFb = 0.6f; q.filterQ = 3; q.filterOffsetOct = 1.0f; });
+          p.scenes[3] = morphs(p, [](Params& q) { q.table = 7; q.morphOffset = 0.2f; q.unison = 7; q.detuneCents = 8; q.width = 1.0f; q.driveAmount = 0.4f; q.filterOffsetOct = 0.8f; q.motionRate = 0; q.motionWobble = 0.4f; });
+          add("SCENE MORPHS", "Four Faces", p); }
+        { Params p = base(); // 808 underneath all of it: plain, rolling triplets, a slow FM wobble, then a 1/32 stutter
+          p.table = 0; p.morph = Lane{ {0, 0.4f} }; p.unison = 1; p.toneLevel = 0.6f; p.subLevel = 0.9f; p.punchSemis = 12; p.punchTime = 0.03f;
+          p.drive = Lane{ {0, 0.4f} }; p.gritType = GritType::Classic; p.splitHz = 100;
+          p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 2200} }; p.filterQ = 0.9f; p.monoBelow = 120; p.sustain = 0.9f; p.decay = 2.0f; p.release = 0.12f;
+          p.oscBOn = true; p.oscBTable = 11; p.oscBLevel = 0.0f; p.oscBMode = OscBMode::FM; p.oscBSemi = 0;
+          setup(p); p.scenes[0] = patchFromParams(p);
+          p.scenes[1] = morphs(p, [](Params& q) { q.motionRate = 5; q.motionChop = 0.8f; q.driveAmount = 1.6f; q.filterOffsetOct = 0.5f; });
+          p.scenes[2] = morphs(p, [](Params& q) { q.motionRate = 0; q.motionWobble = 2.0f; q.oscBLevel = 0.6f; q.oscBMod = 0.45f; q.filterOffsetOct = -0.5f; q.filterQ = 3; });
+          p.scenes[3] = morphs(p, [](Params& q) { q.motionRate = 3; q.motionChop = 1.0f; q.gritType = GritType::Muff; q.driveAmount = 1.5f; q.table = 2; q.morphOffset = 0.3f; });
+          add("SCENE MORPHS", "Roll Call 808", p); }
+        { Params p = base(); // vowels: a low "oh", a wobbling "ah-ee", a chopped band-pass yap, then a wide comb hum
+          p.table = 7; p.morph = Lane{ {0, 0.25f} }; p.unison = 3; p.detuneCents = 9; p.width = 0.8f; p.toneLevel = 0.7f;
+          p.oscBOn = true; p.oscBTable = tableMenuIndex("Vowel Sweep"); p.oscBMorph = 0.2f; p.oscBLevel = 0.5f; p.oscBUnison = 3; p.oscBDetune = 10;
+          p.drive = Lane{ {0, 0.4f} }; p.gritType = GritType::OdLed; p.splitHz = 110;
+          p.filterMode = FilterMode::Peak; p.filterHz = Lane{ {0, 400} }; p.filterQ = 3; p.filterGain = 2; p.monoBelow = 110; p.sustain = 1; p.release = 0.15f;
+          setup(p); p.scenes[0] = patchFromParams(p);
+          p.scenes[1] = morphs(p, [](Params& q) { q.motionRate = 1; q.motionWobble = 2.0f; q.oscBMorph = 0.6f; q.morphOffset = 0.3f; });
+          p.scenes[2] = morphs(p, [](Params& q) { q.motionRate = 4; q.motionChop = 0.9f; q.filterMode = FilterMode::BandPass; q.filterOffsetOct = 1.3f; q.filterQ = 2.5f; q.driveAmount = 1.5f; });
+          p.scenes[3] = morphs(p, [](Params& q) { q.filterMode = FilterMode::PeakComb; q.combFb = 0.7f; q.filterOffsetOct = 0.6f; q.unison = 7; q.width = 1.0f; q.driveAmount = 0.3f; q.oscBMorph = 0.85f; });
+          add("SCENE MORPHS", "Talk Shift", p); }
+        { Params p = base(); // metal: clean FM, then ring-modulated and wobbling in 1/16ths, then folded and chopped, then a soft sine
+          p.table = 8; p.morph = Lane{ {0, 0.3f} }; p.unison = 1; p.toneLevel = 0.7f;
+          p.oscBOn = true; p.oscBTable = 12; p.oscBLevel = 0.0f; p.oscBMode = OscBMode::Ring; p.oscBSemi = 7;
+          p.drive = Lane{ {0, 0.3f} }; p.gritType = GritType::OdOpAmp; p.splitHz = 110;
+          p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 1600} }; p.filterQ = 1.5f; p.monoBelow = 120; p.sustain = 1; p.release = 0.12f;
+          setup(p); p.scenes[0] = patchFromParams(p);
+          p.scenes[1] = morphs(p, [](Params& q) { q.oscBLevel = 0.7f; q.oscBMod = 0.6f; q.motionRate = 2; q.motionWobble = 1.8f; q.filterQ = 4; });
+          p.scenes[2] = morphs(p, [](Params& q) { q.table = 3; q.morphOffset = 0.4f; q.driveAmount = 1.8f; q.gritType = GritType::Muff; q.motionRate = 2; q.motionChop = 0.85f; q.filterOffsetOct = 1.2f; });
+          p.scenes[3] = morphs(p, [](Params& q) { q.table = 0; q.morphOffset = -0.3f; q.unison = 5; q.detuneCents = 7; q.width = 0.9f; q.driveAmount = 0.2f; q.filterOffsetOct = -0.4f; });
+          add("SCENE MORPHS", "Metal Morph", p); }
+        { Params p = base(); // neuro: a hard reese, a triplet notch wobble, a 1/32 comb stutter, then a talking formant
+          p.table = 2; p.morph = Lane{ {0, 0.6f} }; p.unison = 3; p.detuneCents = 10; p.width = 0.8f; p.toneLevel = 0.7f;
+          p.drive = Lane{ {0, 0.6f} }; p.gritType = GritType::Muff; p.gritTone = 0.6f; p.splitHz = 140;
+          p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 2400} }; p.filterQ = 1.3f; p.monoBelow = 140; p.sustain = 1; p.release = 0.1f;
+          setup(p); p.scenes[0] = patchFromParams(p);
+          p.scenes[1] = morphs(p, [](Params& q) { q.filterMode = FilterMode::Notch; q.filterQ = 1.5f; q.motionRate = 4; q.motionWobble = 2.5f; q.filterOffsetOct = -0.8f; });
+          p.scenes[2] = morphs(p, [](Params& q) { q.filterMode = FilterMode::PeakComb; q.combFb = 0.75f; q.filterQ = 4; q.motionRate = 3; q.motionChop = 0.9f; q.driveAmount = 1.5f; });
+          p.scenes[3] = morphs(p, [](Params& q) { q.table = 7; q.morphOffset = 0.0f; q.filterMode = FilterMode::BandPass; q.motionRate = 0; q.motionWobble = 1.4f; q.filterOffsetOct = -0.6f; });
+          add("SCENE MORPHS", "Neuro Rotation", p); }
+        { Params p = base(); // wave: airy, then a quarter-note chop that breathes, then a bright 1/16 wobble, then long and phasey
+          p.table = 6; p.morph = Lane{ {0, 0.45f} }; p.unison = 7; p.detuneCents = 8; p.width = 1.0f; p.toneLevel = 0.6f;
+          p.drive = Lane{ {0, 0.3f} }; p.gritType = GritType::OdSilicon; p.splitHz = 120;
+          p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 1800} }; p.filterQ = 0.9f; p.monoBelow = 130; p.sustain = 1; p.release = 0.4f;
+          p.fx.chorusMix = 0.4f; p.fx.spaceMix = 0.25f; p.fx.spaceDuck = 0.8f;
+          setup(p); p.sceneGlide = 0.08f; p.scenes[0] = patchFromParams(p);
+          p.scenes[1] = morphs(p, [](Params& q) { q.motionRate = 0; q.motionChop = 0.85f; q.filterOffsetOct = 0.4f; });
+          p.scenes[2] = morphs(p, [](Params& q) { q.motionRate = 2; q.motionWobble = 1.5f; q.driveAmount = 1.5f; q.filterOffsetOct = 0.6f; q.filterQ = 2; });
+          p.scenes[3] = morphs(p, [](Params& q) { q.table = 1; q.morphOffset = 0.2f; q.filterMode = FilterMode::PeakComb; q.combFb = 0.5f; q.filterQ = 2; q.motionRate = 0; q.motionWobble = 0.6f; });
+          add("SCENE MORPHS", "Wave Shifter", p); }
+    }
+
     // a warm starting point: every preset that doesn't choose its own saturation gets a little tape
     for (auto& fp : v)
         if (fp.p.analogSat == AnalogSat::Off) { fp.p.analogSat = AnalogSat::Tape; fp.p.analogAmount = 0.25f; }

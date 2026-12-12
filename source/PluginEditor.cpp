@@ -1130,7 +1130,45 @@ void PresetBar::paint(Graphics& g)
 {
     g.setColour(pal::accent); g.setFont(pal::font(26.0f, true));
     g.drawText("TAILFORM", 18, 0, 200, getHeight(), Justification::centredLeft);
+    // a small cog after the name: the logo opens the options
+    const float cx = 166.0f, cy = getHeight() * 0.5f;
+    g.setColour(pal::accent.withAlpha(0.6f));
+    Path cog;
+    for (int i = 0; i < 8; ++i) { cog.addRectangle(-1.6f, -7.0f, 3.2f, 3.0f); cog.applyTransform(AffineTransform::rotation(MathConstants<float>::twoPi / 8)); }
+    cog.addEllipse(-4.6f, -4.6f, 9.2f, 9.2f);
+    g.fillPath(cog, AffineTransform::translation(cx, cy));
+    g.setColour(findColour(ResizableWindow::backgroundColourId).darker(0.3f)); g.fillEllipse(cx - 1.8f, cy - 1.8f, 3.6f, 3.6f);
 
+}
+
+void PresetBar::mouseUp(const MouseEvent& e)
+{
+    if (e.x < 180 && ! e.mouseWasDraggedSinceMouseDown()) showOptions();
+}
+
+void PresetBar::showOptions()
+{
+    PopupMenu m;
+    m.addSectionHeader("Options (every Tailform)");
+    PopupMenu sub;
+    const int so = TailformSettings::initSubOct();
+    for (int o = -2; o <= 0; ++o) sub.addItem(100 + o + 2, String(o), true, so == o);
+    m.addSubMenu("Starting sub octave", sub);
+    PopupMenu bend; const int br = TailformSettings::initBendRange();
+    for (int v : { 1, 2, 5, 7, 12, 24 }) bend.addItem(200 + v, String(v) + " st", true, br == v);
+    m.addSubMenu("Starting pitch bend range", bend);
+    PopupMenu sc; const float ds = TailformSettings::defaultScale();
+    for (int pct : { 70, 85, 100, 115, 130, 150 }) sc.addItem(300 + pct, String(pct) + "%", true, std::abs(ds * 100 - (float)pct) < 1);
+    m.addSubMenu("Window size for new instances", sc);
+    m.addItem(400, "Picking a preset returns to MAIN", true, TailformSettings::presetToMain());
+    m.addSeparator();
+    m.addItem(500, "These apply to INIT and new instances; saved projects keep their own settings", false, false);
+    m.showMenuAsync(PopupMenu::Options().withTargetComponent(this).withMousePosition(), [](int r) {
+        if (r >= 100 && r < 103) TailformSettings::set("initSubOct", r - 102);
+        else if (r >= 200 && r < 300) TailformSettings::set("initBendRange", r - 200);
+        else if (r >= 300 && r < 400) TailformSettings::set("defaultScale", (r - 300) / 100.0);
+        else if (r == 400) TailformSettings::set("presetToMain", ! TailformSettings::presetToMain());
+    });
 }
 
 void PresetBar::resized()
@@ -1666,6 +1704,10 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     auto* pbend = mkPanel("PITCH BEND + MOD WHEEL", PagePlay, 0);
     pbend->add(knob("bendRange", "Bend Range"), K);
     pbend->add(choice("wheelDest", "Wheel"), 110);
+    auto* pmot = mkPanel("SCENE MOTION (EACH SCENE ITS OWN)", PagePlay, 0);
+    pmot->add(choice("motionRate", "Rate"), 80);
+    pmot->add(knob("motionChop", "Chop"), K);
+    pmot->add(knob("motionWobble", "Wobble"), K);
 
     // ---- DRIVE page
     auto* fg2 = mkPanel("GRIT 2", PageDrive, 0);
@@ -1740,6 +1782,10 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     fsh->add(knob("shTone", "Dampen"), K);
     fsh->add(knob("shCompress", "Compress"), K);
     fsh->add(knob("shLevel", "Level", true), K);
+    auto* fwt = mkPanel("WEIGHT", PageFx, 1);
+    fwt->add(choice("weightMode", "Mode"), 92);
+    fwt->add(knob("weightAmount", "Amount"), K);
+    fwt->add(choice("weightRate", "Pump"), 84);
     auto* out = mkPanel("MASTER", PageFx, 1);
     out->add(knob(ids::glue, "Glue"), K);
     out->add(knob(ids::monoBelow, "Mono <"), K);
@@ -1853,7 +1899,7 @@ void TailformEditor::timerCallback()
     if (v != seenVersion) { seenVersion = v; laneEditor.syncFromProcessor(); presetBar.refresh(); }
     if (const int pl = proc.presetLoads.load(); pl != seenPresetLoads) { // a new preset: back to MAIN so it's clear what you're hearing
         seenPresetLoads = pl;
-        if (currentPage != PageMain) { pageBtn[PageMain].setToggleState(true, dontSendNotification); showPage(PageMain); }
+        if (TailformSettings::presetToMain() && currentPage != PageMain) { pageBtn[PageMain].setToggleState(true, dontSendNotification); showPage(PageMain); }
     }
     laneEditor.tick();
     presetBar.tick();
