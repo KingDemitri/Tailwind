@@ -78,6 +78,8 @@ void TailformProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
     refs.read(eng.p);
+    eng.p.analogScale = TailformSettings::analogScaleLive().load(std::memory_order_relaxed);
+    eng.p.gritScale = TailformSettings::gritScaleLive().load(std::memory_order_relaxed);
 
     double bpm = 120.0, ppq = 0.0; bool playing = false;
     if (auto* ph = getPlayHead())

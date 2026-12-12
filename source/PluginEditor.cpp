@@ -708,6 +708,8 @@ void WaveView::paintFilter(Graphics& g)
             case tf::FilterMode::Notch: h = (s * s + 1.0) / den; break;
             case tf::FilterMode::Acid: { const double k = jlimit(0.0, 1.0, (q - 0.5) / 12.0) * 3.95; const C one = 1.0 + s;
                                          h = (1.0 + 0.3 * k) / (one * one * one * one + k); break; }
+            case tf::FilterMode::Ladder: { const double k = jlimit(0.0, 1.0, (q - 0.5) / 12.0) * 3.8; const C one = 1.0 + s;
+                                           h = (1.0 + 0.2 * k) / (one * one * one * one + k); break; }
             default: break;
         }
         if (mode == (int)tf::FilterMode::Comb || mode == (int)tf::FilterMode::PeakComb) {
@@ -1160,6 +1162,12 @@ void PresetBar::showOptions()
     PopupMenu sc; const float ds = TailformSettings::defaultScale();
     for (int pct : { 70, 85, 100, 115, 130, 150 }) sc.addItem(300 + pct, String(pct) + "%", true, std::abs(ds * 100 - (float)pct) < 1);
     m.addSubMenu("Window size for new instances", sc);
+    PopupMenu an; const float as = TailformSettings::analogScale();
+    for (int pct : { 100, 75, 50, 25, 0 }) an.addItem(600 + pct, pct == 0 ? String("Off") : String(pct) + "%", true, std::abs(as * 100 - (float)pct) < 1);
+    m.addSubMenu("Analog saturation, every preset", an);
+    PopupMenu gr; const float gs = TailformSettings::gritScale();
+    for (int pct : { 100, 85, 70, 50, 30 }) gr.addItem(800 + pct, String(pct) + "%", true, std::abs(gs * 100 - (float)pct) < 1);
+    m.addSubMenu("Grit drive, every preset", gr);
     m.addItem(400, "Picking a preset returns to MAIN", true, TailformSettings::presetToMain());
     m.addSeparator();
     m.addItem(500, "These apply to INIT and new instances; saved projects keep their own settings", false, false);
@@ -1168,6 +1176,8 @@ void PresetBar::showOptions()
         else if (r >= 200 && r < 300) TailformSettings::set("initBendRange", r - 200);
         else if (r >= 300 && r < 400) TailformSettings::set("defaultScale", (r - 300) / 100.0);
         else if (r == 400) TailformSettings::set("presetToMain", ! TailformSettings::presetToMain());
+        else if (r >= 800 && r <= 900) { TailformSettings::set("gritScale", (r - 800) / 100.0); TailformSettings::gritScaleLive().store((r - 800) / 100.0f); }
+        else if (r >= 600 && r <= 700) { TailformSettings::set("analogScale", (r - 600) / 100.0); TailformSettings::analogScaleLive().store((r - 600) / 100.0f); }
     });
 }
 
@@ -1716,6 +1726,12 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     fg2->add(knob("grit2Tone", "Tone"), K);
     fg2->add(knob("grit2Mix", "Mix"), K);
     cabSlot = std::make_unique<SampleSlot>(proc, SampleSlot::CabinetIR);
+    auto* fgb = mkPanel("GRIT BANDS", PageDrive, 1);
+    fgb->addColumn({ &toggle("gritBands", "SPLIT ON") }, 76);
+    fgb->add(knob("gritXover", "Split"), K);
+    fgb->add(knob("gritMidDrive", "Mids"), K);
+    fgb->add(knob("gritHighDrive", "Highs"), K);
+    fgb->add(knob("gritHighMix", "Hi Mix"), K);
     auto* famp = mkPanel("AMP + CABINET", PageDrive, 1);
     famp->add(choice("ampType", "Amp"), 120);
     famp->add(knob("ampGain", "Gain"), K);

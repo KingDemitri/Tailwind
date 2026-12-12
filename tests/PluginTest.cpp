@@ -84,7 +84,8 @@ int main(int argc, char** argv)
     // 1) every factory preset: render held notes + a slide, check output sanity and CPU
     const std::vector<Ev> seq = { {0.0, 26, 0.9f}, {2.5, 31, 1.0f}, {2.6, 26, 0}, {3.6, 31, 0}, {4.0, 24, 0.7f}, {5.0, 24, 0} };
     double totalCpu = 0, totalAudio = 0;
-    for (int i = 0; i < (int)p.factory().size(); ++i) {
+    const bool quick = std::getenv("TF_QUICK") != nullptr; // local layout checks: skip the long preset sweep
+    for (int i = 0; i < (quick ? 0 : (int)p.factory().size()); ++i) {
         p.loadFactoryPreset(i);
         double cpu = 0;
         // odd block size on purpose (hosts do this); long enough for the reported tail (reverb) to finish
@@ -476,6 +477,35 @@ int main(int argc, char** argv)
         const double tilt = (band(mb, 3000, 6000) - band(mb, 40, 100)) - (band(bright, 3000, 6000) - band(bright, 40, 100));
         std::printf("weight multiband: the top rose %.1f dB against the lows\n", tilt);
         CHECK(tilt > 4, "weight multiband does not even out the bands");
+    }
+
+    // 25) warm ladder: resonance lifts the cutoff region and thins the lows, stays finite; grit bands and the global
+    //     trims do what they say
+    {
+        auto run = [](std::function<void(tf::Params&)> setup) {
+            tf::Engine e; auto& q = e.p; q.table = 6; q.morph = tf::Lane{ { 0, 1.0f } }; q.filterHz = tf::Lane{ { 0, 400 } }; q.punchSemis = 0;
+            q.glue = 0; q.subLevel = 0; q.drive = tf::Lane{ { 0, 0.0f } }; q.keyTrack = 0; q.toneLowCut = 20; setup(q); q.scenes[0] = tf::patchFromParams(q);
+            e.prepare(48000); std::vector<float> L(48000), R(48000); e.noteOn(36, 1); e.process(L.data(), R.data(), 48000); return L; };
+        auto band = [](const std::vector<float>& x, double lo, double hi) { const int n = 16384; double e = 0;
+            for (int k = (int)(lo * n / 48000); k < (int)(hi * n / 48000); ++k) { double c = 0, sn = 0;
+                for (int i = 0; i < n; i += 2) { const double ph = 2 * M_PI * k * i / n; c += x[(size_t)(20000 + i)] * std::cos(ph); sn += x[(size_t)(20000 + i)] * std::sin(ph); }
+                e += c * c + sn * sn; }
+            return 10 * std::log10(e + 1e-12); };
+        auto lowQ = run([](tf::Params& q) { q.filterMode = tf::FilterMode::Ladder; q.filterQ = 0.7f; });
+        auto hiQ = run([](tf::Params& q) { q.filterMode = tf::FilterMode::Ladder; q.filterQ = 12; });
+        bool finite = true; for (float v : hiQ) finite &= std::isfinite(v);
+        const double lift = (band(hiQ, 300, 500) - band(hiQ, 50, 100)) - (band(lowQ, 300, 500) - band(lowQ, 50, 100));
+        const double thin = band(hiQ, 50, 100) - band(lowQ, 50, 100);
+        std::printf("warm ladder: resonance lifts 300-500 Hz by %.1f dB against the lows; the lows move %+.1f dB\n", lift, thin);
+        CHECK(finite && lift > 10 && thin < -1, "warm ladder resonance does not behave like a ladder");
+        auto dry = run([](tf::Params& q) { q.filterMode = tf::FilterMode::Off; q.drive = tf::Lane{ { 0, 0.9f } }; q.gritType = tf::GritType::Muff; });
+        auto trim = run([](tf::Params& q) { q.filterMode = tf::FilterMode::Off; q.drive = tf::Lane{ { 0, 0.9f } }; q.gritType = tf::GritType::Muff; q.gritScale = 0.3f; });
+        const double gTop = band(dry, 3000, 8000) - band(trim, 3000, 8000);
+        std::printf("global grit trim at 30%%: %.1f dB less 3-8 kHz\n", gTop);
+        CHECK(gTop > 2, "global grit trim does nothing");
+        auto bands = run([](tf::Params& q) { q.filterMode = tf::FilterMode::Off; q.drive = tf::Lane{ { 0, 0.9f } }; q.gritType = tf::GritType::Muff;
+                                             q.gritBands = true; q.gritHighDrive = 1.5f; });
+        CHECK(band(bands, 3000, 8000) - band(dry, 3000, 8000) > 2, "grit bands: high drive does not reach the top");
     }
 
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap

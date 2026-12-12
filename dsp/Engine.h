@@ -63,7 +63,7 @@ struct Crossover
     void reset() { for (auto& f : lp) f.reset(); for (auto& f : hp) f.reset(); }
 };
 
-enum class FilterMode { Off = 0, Peak, Comb, PeakComb, LowPass12, LowPass24, HighPass, BandPass, Notch, Acid };
+enum class FilterMode { Off = 0, Peak, Comb, PeakComb, LowPass12, LowPass24, HighPass, BandPass, Notch, Acid, Ladder };
 enum class NoiseColor { White = 0, Pink, Crackle, Metallic };
 enum class OscBMode { Mix = 0, FM, Ring, Sync };
 enum class WarpMode { Off = 0, BendPlus, BendMinus, PWM, Sync };
@@ -198,6 +198,11 @@ struct Params
     Lane  drive { {0, 0.2f} };                     // 0..1
     float bite = 0.5f, biteTime = 0.03f;          // extra drive burst at the attack
     GritType gritType = GritType::Classic; float gritTone = 0.5f, gritMix = 1.0f;
+    // grit bands: split the grit into mids and highs at gritXover, each with its own drive (as a share of the grit
+    // amount) and blend, so the mids can snarl while the top stays clean or fizzes on its own. The lows below SPLIT
+    // stay clean as before.
+    bool gritBands = false; float gritXover = 2500.0f, gritMidDrive = 1.0f, gritHighDrive = 0.5f, gritHighMix = 1.0f;
+    float gritScale = 1.0f; // a global trim on every preset's grit (the logo menu), not saved with presets
     GritType grit2Type = GritType::OdLed; float grit2Drive = 0.5f, grit2Tone = 0.5f, grit2Mix = 1.0f;
     bool hq = false;                               // 4x oversampled grit + amp
 
@@ -261,6 +266,7 @@ struct Params
     // analog: per-note drift, and saturation on the body + texture (never the sub)
     float analogDrift = 0.0f;
     AnalogSat analogSat = AnalogSat::Off; float analogAmount = 0.5f;
+    float analogScale = 1.0f; // a global trim on every preset's analog amount (the logo menu), not saved with presets
 
     // crossover: grit + motion filter only above this (0 = whole band)
     float splitHz = 0.0f;
@@ -362,7 +368,7 @@ public:
     {
         sr = sampleRate;
         for (auto& c : comb) c.init((int)(sr / 15.0f) + 4);
-        gritUnitA.prepare(sr); gritUnitB.prepare(sr); ampUnit->prepare(sr);
+        gritUnitA.prepare(sr); gritUnitB.prepare(sr); gritUnitH.prepare(sr); gritXSet = -1; ampUnit->prepare(sr);
         noise.prepare(sr); transient.prepare(sr); stereoHarm.prepare(sr);
         texture.prepare(sr);
         fxUnit.prepare(sr);
@@ -378,8 +384,8 @@ public:
         for (auto& f : pk) f.reset();
         for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
-        gritUnitA.reset(); gritUnitB.reset(); ampUnit->reset();
-        noise.reset(); stereoHarm.reset(); wEnv = 0.0f; wGain = 1.0f; for (auto& f : wbLo) f.reset(); for (auto& f : wbHi) f.reset(); wbEnv = {}; wbGain = { 1.0f, 1.0f, 1.0f }; wbCount = 0; wbIn = wbOut = 0; wbNorm = 1; for (auto& c : ladder) c.fill(0.0f); accentEnv = accentCharge = 0; pingLeft = 0;
+        gritUnitA.reset(); gritUnitB.reset(); gritUnitH.reset(); for (auto& f : gritX) f.reset(); ampUnit->reset();
+        noise.reset(); stereoHarm.reset(); wEnv = 0.0f; wGain = 1.0f; for (auto& f : wbLo) f.reset(); for (auto& f : wbHi) f.reset(); wbEnv = {}; wbGain = { 1.0f, 1.0f, 1.0f }; wbCount = 0; wbIn = wbOut = 0; wbNorm = 1; for (auto& c : ladder) c.fill(0.0f); for (auto& c : warm) c.fill(0.0f); edgeL = edgeR = 0; accentEnv = accentCharge = 0; pingLeft = 0;
         for (auto& x : split) x.reset();
         sideHp.reset();
         texture.reset();
@@ -600,6 +606,13 @@ public:
                     hpf[0].tick(tl, lp, bp, hp); tl = hp;
                     hpf[1].tick(tr, lp, bp, hp); tr = hp;
                 }
+                // ---- analog oscillators don't have perfect edges: with Drift up, the corners round off a little
+                //      (a gentle slope that starts around 16 kHz and comes down to about 7 kHz at full drift)
+                if (p.analogDrift > 0.0f) {
+                    const float fc = 16000.0f - 9000.0f * std::clamp(p.analogDrift, 0.0f, 1.0f);
+                    const float a = 1.0f - std::exp(-2.0f * (float)M_PI * fc / sr);
+                    edgeL += a * (tl - edgeL); edgeR += a * (tr - edgeR); tl = edgeL; tr = edgeR;
+                }
 
                 // ---- level: the body is scaled by its level at the very end (that keeps grit independent of it).
                 //      A = that end gain, floored so a texture can still play with the body turned right down.
@@ -617,7 +630,7 @@ public:
                     texDryL = xl * (1 - send) * k; texDryR = xr * (1 - send) * k;
                 }
                 // ---- analog saturation (body + texture; the sub is never touched)
-                if (p.analogSat != AnalogSat::Off && p.analogAmount > 0.0f) saturate(tl, tr);
+                if (p.analogSat != AnalogSat::Off && p.analogAmount * p.analogScale > 0.0f) saturate(tl, tr);
 
                 // ---- crossover: below the split stays clean
                 if (splitHz > 0) { split[0].tick(tl, lowL, tl); split[1].tick(tr, lowR, tr); }
@@ -756,13 +769,20 @@ private:
     void gritA(float& tl, float& tr)
     {
         auto ty = [](float v) { return (GritType)std::clamp((int)std::lround(v), 0, NumGritTypes - 1); };
-        gritUnitA.process(tl, tr, ty(work[(size_t)si0][SF_GritType]), ty(work[(size_t)si1][SF_GritType]), sw,
-                          gritDv, sp[SF_GritTone], sp[SF_GritMix], p.hq);
+        const GritType ta = ty(work[(size_t)si0][SF_GritType]), tb = ty(work[(size_t)si1][SF_GritType]);
+        const float dv = gritDv * p.gritScale;
+        if (!p.gritBands) { gritUnitA.process(tl, tr, ta, tb, sw, dv, sp[SF_GritTone], sp[SF_GritMix], p.hq); return; }
+        if (std::abs(gritXSet - p.gritXover) > 0.5f) { gritXSet = p.gritXover; for (auto& f : gritX) f.set(std::clamp(gritXSet, 300.0f, 12000.0f), 0.5f, sr); }
+        float lo[2], hi[2]; const float in[2] = { tl, tr };
+        for (int c = 0; c < 2; ++c) { float a, b, h; gritX[(size_t)c].tick(in[c], a, b, h); lo[c] = a; hi[c] = in[c] - a; } // rebuilds exactly
+        gritUnitA.process(lo[0], lo[1], ta, tb, sw, dv * p.gritMidDrive, sp[SF_GritTone], sp[SF_GritMix], p.hq);
+        gritUnitH.process(hi[0], hi[1], ta, tb, sw, dv * p.gritHighDrive, sp[SF_GritTone], p.gritHighMix, p.hq);
+        tl = lo[0] + hi[0]; tr = lo[1] + hi[1];
     }
 
     void gritB(float& tl, float& tr)
     {
-        const float d = std::clamp(sp[SF_Grit2Drive], 0.0f, 1.5f);
+        const float d = std::clamp(sp[SF_Grit2Drive] * p.gritScale, 0.0f, 1.5f);
         gritUnitB.process(tl, tr, p.grit2Type, p.grit2Type, 0.0f, d, p.grit2Tone, p.grit2Mix, p.hq);
     }
 
@@ -832,6 +852,26 @@ private:
         }
     }
 
+    // a warm 4-pole ladder, the analog way: every stage saturates a little, and the resonance feeds back through the
+    // same soft clip, so pushing Q swells and softens instead of whistling and the low end thins as resonance rises
+    void warmLadder(float& tl, float& tr, float fhz)
+    {
+        const float g = std::tan((float)M_PI * std::min(fhz, 0.42f * sr) / sr), G = g / (1.0f + g);
+        const float k = std::clamp((sp[SF_FilterQ] - 0.5f) / 12.0f, 0.0f, 1.0f) * 3.8f;
+        for (int c = 0; c < 2; ++c) {
+            auto& st = warm[(size_t)c];
+            float& x = c == 0 ? tl : tr;
+            const float u = std::tanh(1.25f * x - k * std::tanh(st[4]));       // input drive and feedback, both through the clip
+            float y = u;
+            for (int i = 0; i < 4; ++i) {
+                const float v = (std::tanh(y) - st[(size_t)i]) * G;          // each stage leans into its own soft clip
+                const float o = v + st[(size_t)i]; st[(size_t)i] = o + v; y = o;
+            }
+            st[4] = y;
+            x = y * 2.0f * (1.0f + 0.2f * k);                                    // level back (the clips shave it), a little of the lost body returned
+        }
+    }
+
     void motionFilter(float& tl, float& tr, int s)
     {
         float lp, bp, hp;
@@ -861,11 +901,12 @@ private:
                     case FilterMode::HighPass:  x = hp; break;
                     case FilterMode::BandPass:  x = pk[(size_t)c].k * bp; break;
                     case FilterMode::Notch:     x = x - pk[(size_t)c].k * bp; break;
-                    case FilterMode::Off: case FilterMode::Peak: case FilterMode::Comb: case FilterMode::PeakComb: case FilterMode::Acid: break;
+                    case FilterMode::Off: case FilterMode::Peak: case FilterMode::Comb: case FilterMode::PeakComb: case FilterMode::Acid: case FilterMode::Ladder: break;
                 }
             }
         }
         if (fmode == FilterMode::Acid) acidLadder(tl, tr, fhz);
+        if (fmode == FilterMode::Ladder) warmLadder(tl, tr, fhz);
         if (fmode == FilterMode::Comb || fmode == FilterMode::PeakComb) {
             const float fb = sp[SF_CombFb];
             const float d = sr / std::max(fhz, 20.0f);
@@ -900,7 +941,7 @@ private:
 
     void saturate(float& l, float& r)
     {
-        const float amt = std::clamp(p.analogAmount, 0.0f, 1.0f);
+        const float amt = std::clamp(p.analogAmount * p.analogScale, 0.0f, 1.0f);
         if (p.analogSat == AnalogSat::Tape) { // soft, slightly asymmetric, loses a little top end
             const float k = 1.0f + 4.0f * amt, b = 0.08f * amt, norm = 1.0f / std::tanh(k);
             l = (std::tanh(k * l + b) - std::tanh(b)) * norm;
@@ -988,7 +1029,7 @@ private:
     float env = 0, vel = 1, t = 0, tPunch = 0, cur = 36, target = 36, bend = 0, modWheel = 0;
     double bpm = 120.0, blockPpq = 0.0, freeT = 0.0; bool hostPlaying = false; int64_t transportSamples = 0;
     double subPhase = 0; std::array<double, 7> uPhase {}, uPhaseB {};
-    std::array<SVF, 2> hpf, pk, pk2; SVF nzHp, nzLp; std::array<Comb, 2> comb; GritUnit gritUnitA, gritUnitB;
+    std::array<SVF, 2> hpf, pk, pk2; SVF nzHp, nzLp; std::array<Comb, 2> comb; GritUnit gritUnitA, gritUnitB, gritUnitH; std::array<SVF, 2> gritX; float gritXSet = -1;
 public:
     std::unique_ptr<AmpUnit> ampUnit { std::make_unique<AmpUnit>() }; // the plugin hands it custom cabinet IRs
 private: std::array<Crossover, 2> split; SVF sideHp;
@@ -1073,7 +1114,7 @@ private: std::array<Crossover, 2> split; SVF sideHp;
     Fx fxUnit; float lastFilterHz = 400.0f;
     BodyNoise noise; StereoHarmonics stereoHarm; std::array<float, MD_Count> macroOff {};
     int scopeW = 0; float peakL = 0, peakR = 0;
-    std::array<std::array<float, 4>, 2> ladder {}; float accentEnv = 0, accentCharge = 0; int pingLeft = 0;
+    std::array<std::array<float, 4>, 2> ladder {}; std::array<std::array<float, 5>, 2> warm {}; float edgeL = 0, edgeR = 0; float accentEnv = 0, accentCharge = 0; int pingLeft = 0;
     float gritDv = 0; ChainOrder chain = defaultChain(); int chainCode = 0; bool chainDirty = true;
     std::array<float, NumBlocks> blockLevel {}; float meterC = 0.999f;
     // analog state

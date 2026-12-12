@@ -1218,6 +1218,19 @@ inline std::vector<FactoryPreset> factoryPresets()
             }
             if (changed) p.outGain *= has(c, { "HYPERPOP", "TEXTURE" }) ? 0.6f : 0.7f; // OSC B and the denser bands add level
         }
+        // grit, re-voiced: in the references the distortion is blended under the clean tone and kept off the top
+        // (Bass Kill matched with its clip at 25% mix), so in these genres the grit now blends (at most 75% wet) and
+        // runs in bands: the mids snarl, the top above 2.5 kHz gets under half the drive and is partly left clean
+        for (auto& fp : v) {
+            auto& p = fp.p; const auto& c = fp.category;
+            if (! has(c, { "ROLLERS & REESE", "WAVE", "NEURO", "GRIME & NEURO", "SLIDES & FORMANT", "TAIL MOTION", "MOVEMENT", "GRIT & INDUSTRIAL" })) continue;
+            if (p.drive.eval(0) * p.driveAmount < 0.05f) continue;
+            p.gritMix = std::min(p.gritMix, 0.75f);
+            if (! p.gritBands) { p.gritBands = true; p.gritXover = 2500; p.gritMidDrive = 1.0f; p.gritHighDrive = 0.45f; p.gritHighMix = 0.7f; }
+            if (c == "NEURO" || c == "GRIT & INDUSTRIAL") { p.gritHighDrive = 0.8f; p.gritHighMix = 0.85f; } // these want the fizz
+        }
+        // the 80s basses were analog monosynths: their low-pass becomes the warm ladder (saturating, softening resonance)
+        for (auto& fp : v) if (fp.category == "80s" && (fp.p.filterMode == FilterMode::LowPass24 || fp.p.filterMode == FilterMode::LowPass12)) fp.p.filterMode = FilterMode::Ladder;
         // low-end width matched per reference track (side level in the 20-120 Hz bands): Silk Road Assassins and Lilac.exe
         // are wide right down to the bottom (side -2..-8 dB), so there the stacks carry the lows instead of a centred sub;
         // Sorza and Slick are part-wide (-15 dB); the airy wave tracks are mono below ~60 Hz

@@ -60,6 +60,11 @@ inline const std::vector<ExtraParam>& extraParams()
         fl("gritMix", "Grit Mix", 0, 1, 1, 0, "", [](const P& p) { return p.gritMix; }, [](P& p, float x) { p.gritMix = x; });
         ch("grit2Type", "Grit 2 Type", gritTypes, 1, [](const P& p) { return (float)(int)p.grit2Type; }, [](P& p, float x) { p.grit2Type = (tf::GritType)(int)std::lround(x); });
         fl("grit2Drive", "Grit 2 Drive", 0, 1.5f, 0.5f, 0, "", [](const P& p) { return p.grit2Drive; }, [](P& p, float x) { p.grit2Drive = x; });
+        ch("gritBands", "Grit Bands", { "Off", "On" }, 0, [](const P& p) { return p.gritBands ? 1.0f : 0.0f; }, [](P& p, float x) { p.gritBands = x > 0.5f; });
+        fl("gritXover", "Grit Band Split", 300, 12000, 2500, 2000, "Hz", [](const P& p) { return p.gritXover; }, [](P& p, float x) { p.gritXover = x; });
+        fl("gritMidDrive", "Grit Mid Drive", 0, 1.5f, 1.0f, 0, "", [](const P& p) { return p.gritMidDrive; }, [](P& p, float x) { p.gritMidDrive = x; });
+        fl("gritHighDrive", "Grit High Drive", 0, 1.5f, 0.5f, 0, "", [](const P& p) { return p.gritHighDrive; }, [](P& p, float x) { p.gritHighDrive = x; });
+        fl("gritHighMix", "Grit High Mix", 0, 1, 1.0f, 0, "", [](const P& p) { return p.gritHighMix; }, [](P& p, float x) { p.gritHighMix = x; });
         fl("grit2Tone", "Grit 2 Tone", 0, 1, 0.5f, 0, "", [](const P& p) { return p.grit2Tone; }, [](P& p, float x) { p.grit2Tone = x; });
         fl("grit2Mix", "Grit 2 Mix", 0, 1, 1, 0, "", [](const P& p) { return p.grit2Mix; }, [](P& p, float x) { p.grit2Mix = x; });
         // ---- delay
@@ -243,7 +248,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     fl(ids::bite, "Bite", 0, 1, 0.5f);
     fl(ids::biteTime, "Bite Time", 5, 400, 30, 60, "ms");
 
-    ch(ids::filterMode, "Filter Mode", { "Off", "Peak", "Comb", "Peak+Comb", "Low-pass 12", "Low-pass 24", "High-pass", "Band-pass", "Notch", "Acid" }, 1);
+    ch(ids::filterMode, "Filter Mode", { "Off", "Peak", "Comb", "Peak+Comb", "Low-pass 12", "Low-pass 24", "High-pass", "Band-pass", "Notch", "Acid", "Warm Ladder" }, 1);
     fl(ids::filterQ, "Filter Q", 0.5f, 20, 5, 4);
     fl(ids::filterGain, "Filter Gain", 0, 6, 2);
     fl(ids::combFb, "Comb Feedback", -0.95f, 0.95f, 0.6f);

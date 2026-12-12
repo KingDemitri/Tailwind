@@ -29,6 +29,10 @@ struct TailformSettings
     static int initBendRange()   { return juce::jlimit(0, 48, (int)get("initBendRange", 2)); }
     static bool presetToMain()   { return (bool)get("presetToMain", true); }
     static float defaultScale()  { return juce::jlimit(0.6f, 1.6f, (float)(double)get("defaultScale", 1.0)); }
+    static float analogScale()   { return juce::jlimit(0.0f, 1.0f, (float)(double)get("analogScale", 1.0)); }
+    static std::atomic<float>& analogScaleLive() { static std::atomic<float> v { analogScale() }; return v; } // read by the audio thread
+    static float gritScale()     { return juce::jlimit(0.0f, 1.0f, (float)(double)get("gritScale", 1.0)); }
+    static std::atomic<float>& gritScaleLive() { static std::atomic<float> v { gritScale() }; return v; }
 };
 
 class TailformProcessor : public juce::AudioProcessor, private juce::Timer
