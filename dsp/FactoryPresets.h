@@ -1267,6 +1267,26 @@ inline std::vector<FactoryPreset> factoryPresets()
                 p.scenes[0] = patchFromParams(p);
             }
         }
+        // the rest of the older loops, same idea as NEURO: an even up-down every 1/16-1/8 read as mechanical, so these
+        // run two beats with uneven steps. (Ruin Gate, Vessel Triplets, Reviver Neuro and Glossy Yoyo keep theirs: those
+        // were measured from references or are the point of the preset.) Scene motion was set heavy in the SCENE MORPHS
+        // showcase: wobble depth halved, chops softened, and nothing faster than 1/16 (1/32 -> 1/16, 1/16T -> 1/8T)
+        for (auto& fp : v) {
+            auto& p = fp.p; bool touched = false;
+            auto loopLane = [](Lane l, int start = 0) { l.loop = true; l.sync = true; l.freeRun = false; l.loopStart = start; return l; };
+            if (fp.name == "Fold Snarl") { p.morph = loopLane(Lane{ {0, 0.3f}, {0.25f, 0.3f}, {0.75f, 1.0f, -2}, {1.0f, 0.45f}, {1.5f, 0.85f, -1}, {2.25f, 0.3f, 2} }, 1); touched = true; }
+            if (fp.name == "Neo-Grime Reese") { p.filterHz = loopLane(Lane{ {0, 16000}, {0.9f, 180, -2}, {1.0f, 16000}, {1.4f, 400, -2}, {1.5f, 16000}, {1.9f, 180, -2}, {2.0f, 16000} }); p.filterHz.freeRun = true; touched = true; }
+            if (fp.name == "Glide Reese") { p.filterHz = loopLane(Lane{ {0, 700}, {0.5f, 1600, -1}, {0.75f, 900}, {1.25f, 1900, -1}, {2.0f, 700, 1} }); touched = true; }
+            if (fp.category == "SCENE MORPHS") {
+                for (int k = 0; k < std::max(1, p.sceneCount); ++k) {
+                    auto& sc = p.scenes[(size_t)k];
+                    sc[SF_MotionWobble] *= 0.5f; sc[SF_MotionChop] *= 0.75f;
+                    if (std::lround(sc[SF_MotionRate]) == 3) sc[SF_MotionRate] = 2; else if (std::lround(sc[SF_MotionRate]) == 5) sc[SF_MotionRate] = 4;
+                }
+                p.motionWobble *= 0.5f; p.motionChop *= 0.75f; if (p.motionRate == 3) p.motionRate = 2; else if (p.motionRate == 5) p.motionRate = 4;
+            }
+            if (touched) p.scenes[0] = patchFromParams(p);
+        }
         // the 80s basses were analog monosynths: their low-pass becomes the warm ladder (saturating, softening resonance)
         for (auto& fp : v) if (fp.category == "80s" && (fp.p.filterMode == FilterMode::LowPass24 || fp.p.filterMode == FilterMode::LowPass12)) fp.p.filterMode = FilterMode::Ladder;
         // low-end width matched per reference track (side level in the 20-120 Hz bands): Silk Road Assassins and Lilac.exe
