@@ -508,6 +508,50 @@ int main(int argc, char** argv)
         CHECK(band(bands, 3000, 8000) - band(dry, 3000, 8000) > 2, "grit bands: high drive does not reach the top");
     }
 
+    // 26) movement amount, vary, MIDI learn
+    {
+        // movement 0 holds a looping filter still; 2 swings it wider than drawn
+        auto swing = [](float mv) {
+            tf::Engine e; auto& q = e.p; q.table = 6; q.morph = tf::Lane{ { 0, 0.8f } }; q.subLevel = 0; q.punchSemis = 0; q.glue = 0; q.drive = tf::Lane{ { 0, 0.0f } };
+            q.filterMode = tf::FilterMode::LowPass24; q.filterQ = 0.7f; q.keyTrack = 0; q.movement = mv; q.unison = 1; q.analogDrift = 0; // one voice: unison beating would read as movement
+            q.filterHz = tf::Lane{ { 0, 300 }, { 0.5f, 2400 }, { 1.0f, 300 } }; q.filterHz.loop = true; q.filterHz.sync = true;
+            q.scenes[0] = tf::patchFromParams(q); e.prepare(48000); e.setTransport(120, true, 0);
+            std::vector<float> L(96000), R(96000); e.noteOn(36, 1); e.process(L.data(), R.data(), 96000);
+            std::vector<float> lv; for (int i = 24000; i + 2936 <= 96000; i += 1468) { double s = 0; for (int k = 0; k < 2936; ++k) { const float d = L[(size_t)(i + k)] - L[(size_t)(i + k - 1)]; s += d * d; } lv.push_back((float)(10 * std::log10(s / 2936 + 1e-12))); }
+            return *std::max_element(lv.begin(), lv.end()) - *std::min_element(lv.begin(), lv.end()); };
+        const float s0 = swing(0), s1 = swing(1), s2 = swing(2);
+        std::printf("movement: brightness swing %.1f dB still, %.1f dB as drawn, %.1f dB doubled\n", s0, s1, s2);
+        CHECK(s0 < 2.0f && s1 > 5.0f && s2 > s1 + 3.0f, "movement amount does not scale the loops");
+
+        // vary: something changes, the loudness stays, one undo brings it back
+        TailformProcessor v; v.prepareToPlay(48000, 512);
+        for (int i = 0; i < (int)v.factory().size(); ++i) if (v.factory()[(size_t)i].name == "Neuro Roller") { v.loadFactoryPreset(i); break; }
+        v.checkpoint();
+        auto rms = [&v] { const auto q = v.currentParams();
+                          return tf::measureVoiceRms(q, 48000.0f, {}, 1.0f, true) * q.outGain; };
+        const float before = rms(); const float m0 = v.apvts.getParameter("morphOffset")->getValue();
+        const juce::StringArray watch { "morphOffset", "filterOffset", "detune", "width" };
+        std::vector<float> was; for (auto& id : watch) was.push_back(v.apvts.getParameter(id)->getValue());
+        int moved = 0; float worst = 0;
+        for (int k = 0; k < 5; ++k) { v.varySound(1.0f); worst = std::max(worst, std::abs(juce::Decibels::gainToDecibels(rms() / before))); }
+        for (int k = 0; k < watch.size(); ++k) moved += std::abs(v.apvts.getParameter(watch[k])->getValue() - was[(size_t)k]) > 1e-4f;
+        std::printf("vary: after 5 steps the loudness is within %.2f dB\n", worst);
+        CHECK(moved > 0 && worst < 1.0f, "vary does not keep the loudness");
+        for (int k = 0; k < 5; ++k) v.undo();
+        CHECK(std::abs(v.apvts.getParameter("morphOffset")->getValue() - m0) < 1e-4f, "vary cannot be undone");
+
+        // MIDI learn: the next CC is linked, drives the macro, and comes back with the project
+        v.learnMacro(1);
+        juce::AudioBuffer<float> buf(2, 512); juce::MidiBuffer mb; mb.addEvent(juce::MidiMessage::controllerEvent(1, 21, 0), 0);
+        v.processBlock(buf, mb);
+        mb.clear(); mb.addEvent(juce::MidiMessage::controllerEvent(1, 21, 100), 0); v.processBlock(buf, mb);
+        const float mv = v.apvts.getParameter("macro2")->getValue();
+        juce::MemoryBlock st; v.getStateInformation(st);
+        TailformProcessor w; w.setStateInformation(st.getData(), (int)st.getSize());
+        std::printf("midi learn: CC21 -> macro 2 at %.2f; restored link CC%d\n", mv, w.macroCCFor(1));
+        CHECK(v.macroCCFor(1) == 21 && std::abs(mv - 100.0f / 127.0f) < 0.01f && w.macroCCFor(1) == 21 && w.macroCCFor(0) == -1, "macro MIDI learn failed");
+    }
+
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
     {
         TailformProcessor u;

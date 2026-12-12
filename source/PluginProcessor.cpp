@@ -31,6 +31,7 @@ TailformProcessor::TailformProcessor()
       apvts(*this, nullptr, "TAILFORM", createLayout())
 {
     refs.init(apvts);
+    for (int i = 0; i < tf::NumMacros; ++i) macroParams[(size_t)i] = apvts.getParameter("macro" + juce::String(i + 1));
     tf::TableBank::get(); // build shared wavetables now, not on the audio thread
     factoryList = tf::factoryPresets();
     editorScale = TailformSettings::defaultScale(); // a saved project overrides this
@@ -121,8 +122,18 @@ void TailformProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         if (m.isNoteOn()) eng.noteOn(m.getNoteNumber(), m.getFloatVelocity());
         else if (m.isNoteOff()) eng.noteOff(m.getNoteNumber());
         else if (m.isPitchWheel()) eng.setPitchBend((float)(m.getPitchWheelValue() - 8192) / 8192.0f);
-        else if (m.isControllerOfType(1)) eng.setModWheel((float)m.getControllerValue() / 127.0f);
-        else if (m.isAllNotesOff() || m.isAllSoundOff()) eng.allNotesOff();
+        if (m.isController() && ! m.isAllNotesOff() && ! m.isAllSoundOff()) {
+            const int cc = m.getControllerNumber();
+            if (const int l = learning.load(); l >= 0 && l < tf::NumMacros) {
+                for (auto& c : macroCC) if (c.load() == cc) c.store(-1); // one CC drives one macro
+                macroCC[(size_t)l].store(cc); learning.store(-1);
+            }
+            for (int i = 0; i < tf::NumMacros; ++i)
+                if (macroCC[(size_t)i].load() == cc)
+                    if (auto* prm = macroParams[(size_t)i]) prm->setValueNotifyingHost((float)m.getControllerValue() / 127.0f);
+        }
+        if (m.isControllerOfType(1)) eng.setModWheel((float)m.getControllerValue() / 127.0f);
+        if (m.isAllNotesOff() || m.isAllSoundOff()) eng.allNotesOff();
     }
     if (pos < n) renderChunk(L + pos, R ? R + pos : nullptr, n - pos);
 }
@@ -265,7 +276,10 @@ juce::ValueTree TailformProcessor::stateTree(bool withBlobs)
 void TailformProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     const juce::ScopedLock sl(stateLock);
-    if (auto xml = stateTree(true).createXml()) copyXmlToBinary(*xml, destData);
+    auto tree = stateTree(true);
+    juce::String ccs; for (auto& c : macroCC) ccs << c.load() << " ";
+    tree.setProperty("macroCC", ccs.trim(), nullptr);
+    if (auto xml = tree.createXml()) copyXmlToBinary(*xml, destData);
 }
 
 void TailformProcessor::applyStateTree(juce::ValueTree tree)
@@ -292,6 +306,11 @@ void TailformProcessor::setStateInformation(const void* data, int sizeInBytes)
         auto tree = juce::ValueTree::fromXml(*xml);
         if (!tree.hasType(apvts.state.getType())) return;
         editorScale = juce::jlimit(0.6f, 1.6f, (float)tree.getProperty("uiScale", 1.0f));
+        {
+            const auto t = juce::StringArray::fromTokens(tree.getProperty("macroCC", "").toString(), " ", "");
+            for (int i = 0; i < tf::NumMacros; ++i) macroCC[(size_t)i].store(i < t.size() ? juce::jlimit(-1, 127, t[i].getIntValue()) : -1);
+            tree.removeProperty("macroCC", nullptr);
+        }
         if (auto ct = tree.getChildWithName("CUSTOMTABLE"); ct.isValid()) {
             juce::MemoryBlock packed;
             if (packed.fromBase64Encoding(ct.getProperty("data").toString())) {
@@ -1004,6 +1023,43 @@ void TailformProcessor::nudgeTexture()
         if (id == ids::texLevel) continue;
         prm->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, prm->getValue() + (random.nextFloat() * 2 - 1) * 0.08f));
     }
+}
+
+// VARY: a close relative of the current sound. Only tone controls move (shape, filter, grit, width, the layers'
+// colour); pitch, sub, envelope, glide and tempo stay put, so it still plays the same part. The loudness is measured
+// before and after by rendering, and the output level corrects any change, so A/B-ing variations is fair.
+tf::Params TailformProcessor::currentParams()
+{
+    tf::Params q; refs.read(q); const auto ls = getLanes(); for (int i = 0; i < tf::NumLanes; ++i) q.lane(i) = ls[(size_t)i]; return q;
+}
+
+void TailformProcessor::varySound(float amount)
+{
+    captureIfChanged(true);
+    const float sr = getSampleRate() > 0 ? (float)getSampleRate() : 48000.0f;
+    auto current = [this] { return currentParams(); };
+    const tf::EngineAssets assets { customTable.get(), texSample.get(), cabConv.get() };
+    const float before = tf::measureVoiceRms(current(), sr, assets, 1.0f, true);
+    // step size in the knob's own 0..1 travel
+    static const std::pair<const char*, float> steps[] = {
+        { "morphOffset", 0.06f }, { "filterOffset", 0.05f }, { "filterQ", 0.05f }, { "driveAmount", 0.06f }, { "bite", 0.06f },
+        { "gritTone", 0.08f }, { "gritMix", 0.06f }, { "grit2Drive", 0.06f }, { "detune", 0.06f }, { "width", 0.06f },
+        { "oscBLevel", 0.06f }, { "oscBMorph", 0.08f }, { "texMorph", 0.06f }, { "texShift", 0.04f }, { "analogAmount", 0.06f },
+        { "chorusMix", 0.06f }, { "phaserMix", 0.06f }, { "combFb", 0.04f }, { "warpA", 0.05f } };
+    for (auto& [id, st] : steps) {
+        auto* prm = apvts.getParameter(id);
+        if (prm == nullptr || dynamic_cast<juce::AudioParameterChoice*>(prm) != nullptr) continue;
+        const float v = prm->getValue();
+        static const juce::StringArray keepOff { "oscBLevel", "chorusMix", "phaserMix", "gritMix", "warpA", "texShift", "grit2Drive", "driveAmount", "combFb", "bite" };
+        if (keepOff.contains(id) && std::abs(prm->convertFrom0to1(v)) < 1e-3f) continue; // something that's off stays off
+        prm->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, v + (random.nextFloat() * 2.0f - 1.0f) * st * amount));
+    }
+    const float after = tf::measureVoiceRms(current(), sr, assets, 1.0f, true);
+    if (before > 1e-6f && after > 1e-6f)
+        if (auto* og = apvts.getParameter(ids::outGain)) {
+            const float db = og->convertFrom0to1(og->getValue()) + juce::Decibels::gainToDecibels(before / after);
+            og->setValueNotifyingHost(og->convertTo0to1(juce::jlimit(-24.0f, 6.0f, db)));
+        }
 }
 
 juce::String TailformProcessor::generateTexture()

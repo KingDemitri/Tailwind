@@ -41,6 +41,21 @@ public:
         if (std::abs(b.curve) > 1e-3f) u = (std::exp(b.curve * u) - 1.0f) / (std::exp(b.curve) - 1.0f);
         return a.v + (b.v - a.v) * u;
     }
+
+    // a looping lane with its swing scaled around the loop's centre: 0 = still (holds the centre), 1 = as drawn,
+    // 2 = twice the swing. One-shot lanes (no loop) are part of the sound's shape and are left alone. logDomain for Hz.
+    float evalMoved(float t, float amount, bool logDomain = false) const
+    {
+        const float v = eval(t);
+        if (! loop || std::abs(amount - 1.0f) < 1e-4f || pts.size() < 2) return v;
+        const int le = loopEnd < 0 ? (int)pts.size() - 1 : loopEnd;
+        if (le <= loopStart) return v;
+        float c = 0; int n = 0;
+        for (int i = loopStart; i <= le; ++i) { c += logDomain ? std::log2(std::max(pts[(size_t)i].v, 1.0f)) : pts[(size_t)i].v; ++n; }
+        c /= (float)n;
+        if (logDomain) return std::exp2(c + amount * (std::log2(std::max(v, 1.0f)) - c));
+        return c + amount * (v - c);
+    }
 };
 
 } // namespace tf

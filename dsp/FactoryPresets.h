@@ -1187,6 +1187,26 @@ inline std::vector<FactoryPreset> factoryPresets()
           add("NEO-GRIME", "Grime Kill", p); }
     }
 
+    // ---- FROM YOUR TRACKS: basses measured from the user's own bounces
+    // Selene (The High Priestess): the solo bass bounce, F1 / F#1 with ~0.2 s glides. Measured: a saw body with a
+    // little sub under it, 3 voices; the intro is dark (low-pass ~300 Hz) and wide all the way down; the drop opens to
+    // ~1 kHz with light grit and chorus and keeps the sub mono (side -20 dB at 20-60 Hz). Within ~2.5-3.5 dB per harmonic.
+    {
+        auto selene = [&](bool drop) { Params p = base();
+            p.table = tableMenuIndex("Analog Saw"); p.morph = Lane{ {0, drop ? 1.0f : 0.7f} }; p.unison = 3; p.detuneCents = 20; p.width = 1.0f;
+            p.toneLevel = 0.8f; p.subLevel = drop ? 0.3f : 0.0f; p.punchSemis = 0; p.glideTime = 0.2f; p.legato = true;
+            p.toneLowCut = 20; p.splitHz = 0; p.monoBelow = drop ? 100.0f : 0.0f;
+            p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, drop ? 1000.0f : 300.0f} }; p.filterQ = 0.7f; p.keyTrack = 0;
+            p.drive = Lane{ {0, drop ? 0.2f : 0.1f} }; p.gritType = GritType::OdSilicon; p.gritMix = 0.7f;
+            p.fx.chorusMix = drop ? 0.3f : 0.0f; p.analogSat = AnalogSat::Tape; p.analogAmount = 0.25f;
+            p.sustain = 1.0f; p.decay = 1.0f; p.release = 0.15f; p.glue = 0.2f; p.outGain = 0.6f;
+            // macro 1 takes either one most of the way to the other: the filter, grit and chorus between intro and drop
+            p.macroSlots[0] = { { { MD_FilterOffset, drop ? -0.43f : 0.43f }, { MD_GritAmount, drop ? -0.05f : 0.05f }, { MD_ChorusMix, drop ? -0.3f : 0.3f } } };
+            p.scenes[0] = patchFromParams(p); return p; };
+        add("FROM YOUR TRACKS", "Selene Intro", selene(false));
+        add("FROM YOUR TRACKS", "Selene Drop", selene(true));
+    }
+
     // ---- refresh of the older presets (the ones written before OSC B and Weight existed): a second oscillator where a
     // genre stacks two, and OTT-style multiband weight where a genre leans on it. Presets that already set either keep theirs.
     {

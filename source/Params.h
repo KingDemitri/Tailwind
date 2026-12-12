@@ -61,6 +61,7 @@ inline const std::vector<ExtraParam>& extraParams()
         ch("grit2Type", "Grit 2 Type", gritTypes, 1, [](const P& p) { return (float)(int)p.grit2Type; }, [](P& p, float x) { p.grit2Type = (tf::GritType)(int)std::lround(x); });
         fl("grit2Drive", "Grit 2 Drive", 0, 1.5f, 0.5f, 0, "", [](const P& p) { return p.grit2Drive; }, [](P& p, float x) { p.grit2Drive = x; });
         ch("gritBands", "Grit Bands", { "Off", "On" }, 0, [](const P& p) { return p.gritBands ? 1.0f : 0.0f; }, [](P& p, float x) { p.gritBands = x > 0.5f; });
+        fl("movement", "Movement", 0, 2, 1, 1, "x", [](const P& p) { return p.movement; }, [](P& p, float x) { p.movement = x; });
         fl("gritXover", "Grit Band Split", 300, 12000, 2500, 2000, "Hz", [](const P& p) { return p.gritXover; }, [](P& p, float x) { p.gritXover = x; });
         fl("gritMidDrive", "Grit Mid Drive", 0, 1.5f, 1.0f, 0, "", [](const P& p) { return p.gritMidDrive; }, [](P& p, float x) { p.gritMidDrive = x; });
         fl("gritHighDrive", "Grit High Drive", 0, 1.5f, 0.5f, 0, "", [](const P& p) { return p.gritHighDrive; }, [](P& p, float x) { p.gritHighDrive = x; });

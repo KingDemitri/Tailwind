@@ -93,6 +93,14 @@ public:
     juce::String generateTexture();   // from the loaded sample's character; returns a short description
     void randomizeTexture();
     void nudgeTexture();
+    // ---- MIDI learn for the four macros: the next CC that arrives while learning is linked to that macro.
+    //      Saved with the project (not with presets, so a preset change keeps your controller).
+    void learnMacro(int i) { learning.store(i); }
+    void forgetMacro(int i) { if (i >= 0 && i < tf::NumMacros) macroCC[(size_t)i].store(-1); }
+    int macroCCFor(int i) const { return i >= 0 && i < tf::NumMacros ? macroCC[(size_t)i].load() : -1; }
+    int learningMacro() const { return learning.load(); }
+    tf::Params currentParams();                 // knobs + curves as the engine would play them now
+    void varySound(float amount = 1.0f); // small random steps on the sound's tone controls, loudness kept (one undo step)
     bool undoTexture() { return undo(); }       // the texture page's UNDO is the global one now
     bool canUndoTexture() const { return canUndo(); }
 
@@ -141,6 +149,9 @@ private:
     std::shared_ptr<const CabIRData> cabIRData;
     std::shared_ptr<tf::ConvIR> cabConv;
     std::vector<std::shared_ptr<tf::ConvIR>> retiredConvs;
+    std::array<std::atomic<int>, tf::NumMacros> macroCC { { -1, -1, -1, -1 } };
+    std::atomic<int> learning { -1 };
+    std::array<juce::RangedAudioParameter*, tf::NumMacros> macroParams {};
     juce::ValueTree stateTree(bool withBlobs);
     void applyStateTree(juce::ValueTree tree);   // tree without the big blobs (those are set separately)
     struct Snapshot {

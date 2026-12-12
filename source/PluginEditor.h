@@ -230,13 +230,16 @@ private:
 };
 
 // one macro: its knob plus three target rows (where it goes, how far, either direction)
-class MacroUnit : public juce::Component
+class MacroUnit : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
-    MacroUnit(juce::AudioProcessorValueTreeState& s, int index);
+    MacroUnit(TailformProcessor& p, int index);
     void resized() override;
     void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override; // right-click: MIDI learn / forget
 private:
+    void timerCallback() override;
+    TailformProcessor& proc; int idx; int shownCC = -2; bool shownLearning = false;
     std::unique_ptr<Knob> knob;
     std::array<juce::ComboBox, tf::MacroSlots> dest;
     std::array<juce::Slider, tf::MacroSlots> amount;
@@ -327,7 +330,7 @@ private:
     void showOptions();
     void saveAs();
     TailformProcessor& proc;
-    juce::TextButton prev { "<" }, next { ">" }, nameBtn, saveBtn { "SAVE" }, initBtn { "INIT" };
+    juce::TextButton prev { "<" }, next { ">" }, nameBtn, saveBtn { "SAVE" }, initBtn { "INIT" }, varyBtn { "VARY" };
     UndoArrowButton undoBtn { false }, redoBtn { true };
     std::unique_ptr<juce::FileChooser> chooser;
 };

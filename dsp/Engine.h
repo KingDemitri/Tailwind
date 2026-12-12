@@ -100,14 +100,14 @@ enum class ModWheelDest { Morph = 0, Filter, Grit, PitchDrop, Scene, Off, Macro1
 enum MacroDest { MD_None = 0, MD_Morph, MD_GritAmount, MD_Bite, MD_GritTone, MD_GritMix, MD_FilterOffset, MD_FilterQ, MD_CombFb,
                  MD_Detune, MD_Width, MD_BodyLevel, MD_TexLevel, MD_TexShift, MD_Scene, MD_Grit2Drive, MD_AmpGain, MD_NoiseLevel,
                  MD_PhaserMix, MD_ChorusMix, MD_DelayMix, MD_SpaceMix, MD_SubLevel, MD_Pitch, MD_MotionSpeed, MD_Accent, MD_QuickCutoff,
-                 MD_OscBLevel, MD_OscBMorph, MD_OscBMod, MD_WarpA, MD_WarpB, MD_AmpDecay, MD_PunchTime, MD_Punch, MD_Wobble,
+                 MD_OscBLevel, MD_OscBMorph, MD_OscBMod, MD_WarpA, MD_WarpB, MD_AmpDecay, MD_PunchTime, MD_Punch, MD_Wobble, MD_Movement,
                  MD_Count };
 inline const char* macroDestName(int d)
 {
     static const char* n[MD_Count] = { "-", "Morph", "Grit Amount", "Bite", "Grit Tone", "Grit Mix", "Filter Offset", "Filter Q", "Comb FB",
         "Detune", "Width", "Body Level", "Texture Level", "Texture Shift", "Scene", "Grit 2 Drive", "Amp Gain", "Noise Level",
         "Phaser Mix", "Chorus Mix", "Delay Mix", "Space Mix", "Sub Level", "Pitch", "Motion Speed", "Accent", "Quick Cutoff",
-        "Osc B Level", "Osc B Morph", "Osc B Mod", "Warp A", "Warp B", "Amp Decay", "Punch Time", "Punch", "Wobble" };
+        "Osc B Level", "Osc B Morph", "Osc B Mod", "Warp A", "Warp B", "Amp Decay", "Punch Time", "Punch", "Wobble", "Movement" };
     return n[std::clamp(d, 0, MD_Count - 1)];
 }
 constexpr int NumMacros = 4, MacroSlots = 3;
@@ -265,6 +265,7 @@ struct Params
 
     // analog: per-note drift, and saturation on the body + texture (never the sub)
     float analogDrift = 0.0f;
+    float movement = 1.0f; // scales every looping lane and the scene motion: 0 = still, 1 = as drawn, 2 = double
     AnalogSat analogSat = AnalogSat::Off; float analogAmount = 0.5f;
     float analogScale = 1.0f; // a global trim on every preset's analog amount (the logo menu), not saved with presets
 
@@ -482,7 +483,7 @@ public:
                 // ---- scene position (control rate)
                 if ((s & 7) == 0 || snapScene) {
                     const float wheelScene = p.wheelDest == ModWheelDest::Scene ? modWheel : 0.0f;
-                    const float tgt = std::clamp(p.sceneLane.eval(laneTime(LaneScene, speed)) + p.sceneMacro + noteSceneOffset + wheelScene
+                    const float tgt = std::clamp(p.sceneLane.evalMoved(laneTime(LaneScene, speed), p.movement) + p.sceneMacro + noteSceneOffset + wheelScene
                                                  + macroOff[MD_Scene], 0.0f, 1.0f);
                     if (snapScene) { scenePos = tgt; snapScene = false; }
                     else scenePos += (tgt - scenePos) * std::min(1.0f, sceneC * 8.0f);
@@ -514,7 +515,7 @@ public:
                 if (p.punchShape > 0.0f && pEnv > 1e-5f) // in Hz: falls fast through the top, then snaps into the note
                     punchNow += p.punchShape * (12.0f * std::log2(std::max(1e-6f, 1.0f + (std::exp2(p.punchSemis / 12.0f) - 1.0f) * pEnv)) - punchNow);
                 const float pitch = cur + punchNow
-                                  + p.driftAmount * p.drift.eval(laneTime(LaneDrift, speed)) + bend * p.bendRange + analogCents * 0.01f + wheelDrop
+                                  + p.driftAmount * p.drift.evalMoved(laneTime(LaneDrift, speed), p.movement) + bend * p.bendRange + analogCents * 0.01f + wheelDrop
                                   + 12.0f * macroOff[MD_Pitch];
                 const float f0 = 440.0f * std::exp2((pitch - 69.0f) / 12.0f);
 
@@ -525,7 +526,7 @@ public:
                 if (p.subDrive > 0) { const float g = 1 + p.subDrive * 4; sub = std::tanh(g * sub) / std::tanh(g); }
 
                 // ---- body (unison; centre voice phase-locked to sub; crossfades tables between scenes)
-                const float morphLane = p.morph.eval(laneTime(LaneMorph, speed));
+                const float morphLane = p.morph.evalMoved(laneTime(LaneMorph, speed), p.movement);
                 const float wheelMorph = p.wheelDest == ModWheelDest::Morph ? modWheel * 0.5f : 0.0f;
                 const float morph = std::clamp(morphLane + sp[SF_MorphOffset] + wheelMorph, 0.0f, 1.0f);
                 lastMorph = morph;
@@ -636,20 +637,20 @@ public:
                 if (splitHz > 0) { split[0].tick(tl, lowL, tl); split[1].tick(tr, lowR, tr); }
 
                 // ---- control values the blocks share
-                gritDv = std::clamp(sp[SF_DriveAmount] * p.drive.eval(laneTime(LaneDrive, speed))
+                gritDv = std::clamp(sp[SF_DriveAmount] * p.drive.evalMoved(laneTime(LaneDrive, speed), p.movement)
                                     + sp[SF_Bite] * vel * std::exp(-t / std::max(p.biteTime, 1e-4f))
                                     + (p.wheelDest == ModWheelDest::Grit ? 0.8f * modWheel : 0.0f), 0.0f, 1.5f);
                 float fhz = p.quickEnv ? p.qeCutoff * std::exp2(6.0f * p.qeEnvMod * std::exp(-t / std::max(p.qeDecay, 0.005f)))
-                                       : p.filterHz.eval(laneTime(LaneFilter, speed));
+                                       : p.filterHz.evalMoved(laneTime(LaneFilter, speed), p.movement, true);
                 // ---- scene motion: a beat-locked filter wobble and a chop of the whole voice
                 float motionGain = 1.0f;
                 if (sp[SF_MotionChop] > 0.001f || sp[SF_MotionWobble] > 0.001f) {
                     const double mb = hostPlaying ? blockPpq + (double)transportSamples * bpm / (60.0 * sr) : freeT * bpm / 60.0;
                     const double mph = std::fmod(mb / (double)chopRateBeats((int)std::lround(sp[SF_MotionRate])), 1.0);
                     const float x = (float)(mph < 0 ? mph + 1 : mph);
-                    fhz *= std::exp2(sp[SF_MotionWobble] * (0.5f - 0.5f * std::cos(2.0f * (float)M_PI * x)));
+                    fhz *= std::exp2(p.movement * sp[SF_MotionWobble] * (0.5f - 0.5f * std::cos(2.0f * (float)M_PI * x)));
                     const float gate = smoothGate(0.0f, 0.04f, x) * (1.0f - smoothGate(0.55f, 0.62f, x));
-                    motionGain = 1.0f - sp[SF_MotionChop] + sp[SF_MotionChop] * gate;
+                    const float chop = std::min(1.0f, p.movement * sp[SF_MotionChop]); motionGain = 1.0f - chop + chop * gate;
                 }
                 fhz *= std::exp2(sp[SF_FilterOffset] + p.keyTrack * (cur - 36.0f) / 12.0f
                                  + (p.wheelDest == ModWheelDest::Filter ? 3.0f * modWheel : 0.0f)
@@ -665,7 +666,7 @@ public:
                                            + 0.5f * noise * std::exp(-t / 0.0015f));
                 }
                 accentEnv *= accentC;
-                const float ampCurve = std::clamp(p.ampLane.eval(laneTime(LaneAmp, speed)), 0.0f, 1.0f);
+                const float ampCurve = std::clamp(p.ampLane.evalMoved(laneTime(LaneAmp, speed), p.movement), 0.0f, 1.0f);
                 vca = env * vel * ampCurve * motionGain * (1.0f + 0.5f * p.accent * accentEnv);
                 clk *= ampCurve;
                 if (p.transOn) {
@@ -810,6 +811,7 @@ private:
         p.decay = std::clamp(p.decay * std::exp2(2.0f * macroOff[MD_AmpDecay]), 0.005f, 30.0f);
         p.punchTime = std::clamp(p.punchTime * std::exp2(2.0f * macroOff[MD_PunchTime]), 0.001f, 2.0f);
         p.punchSemis = std::clamp(p.punchSemis + 24.0f * macroOff[MD_Punch], -24.0f, 48.0f);
+        p.movement = std::clamp(p.movement + macroOff[MD_Movement], 0.0f, 2.0f);
     }
     void applySceneMacros(ScenePatch& q) const
     {

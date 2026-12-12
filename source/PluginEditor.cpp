@@ -1026,10 +1026,12 @@ PresetBar::PresetBar(TailformProcessor& p) : proc(p)
     nameBtn.onClick = [this] { if (onBrowse) onBrowse(); else showMenu(); };
     saveBtn.onClick = [this] { saveAs(); };
     initBtn.onClick = [this] { proc.initPreset(); };
+    varyBtn.onClick = [this] { proc.varySound(ModifierKeys::currentModifiers.isShiftDown() ? 2.0f : 1.0f); tick(); };
+    varyBtn.setTooltip("A close variation of this sound: same notes, same loudness. Shift-click for a bigger step, undo to go back");
     undoBtn.onClick = [this] { proc.undo(); tick(); };
     redoBtn.onClick = [this] { proc.redo(); tick(); };
     undoBtn.setTooltip("Undo (Ctrl+Z)"); redoBtn.setTooltip("Redo (Ctrl+Shift+Z)");
-    for (auto* b : { (Button*)&prev, (Button*)&next, (Button*)&nameBtn, (Button*)&saveBtn, (Button*)&initBtn, (Button*)&undoBtn, (Button*)&redoBtn })
+    for (auto* b : { (Button*)&prev, (Button*)&next, (Button*)&nameBtn, (Button*)&saveBtn, (Button*)&initBtn, (Button*)&varyBtn, (Button*)&undoBtn, (Button*)&redoBtn })
         addAndMakeVisible(*b);
     refresh();
     tick();
@@ -1189,6 +1191,8 @@ void PresetBar::resized()
     redoBtn.setBounds(mid.removeFromLeft(32).reduced(0, 4));
     mid.removeFromLeft(8);
     prev.setBounds(mid.removeFromLeft(36));
+    varyBtn.setBounds(mid.removeFromRight(64));
+    mid.removeFromRight(6);
     next.setBounds(mid.removeFromRight(36));
     nameBtn.setBounds(mid.reduced(6, 0));
     auto right = r.removeFromRight(190).reduced(12, 0);
@@ -1333,11 +1337,15 @@ void PresetBrowser::resized()
 }
 
 // ============================================================ macros
-MacroUnit::MacroUnit(AudioProcessorValueTreeState& s, int index)
+MacroUnit::MacroUnit(TailformProcessor& p, int index) : proc(p), idx(index)
 {
+    auto& s = p.apvts;
     const String base = "macro" + String(index + 1);
     knob = std::make_unique<Knob>(s, base, "Macro " + String(index + 1));
     addAndMakeVisible(*knob);
+    knob->addMouseListener(this, true);
+    setTooltip("Right-click to link a MIDI controller knob (MIDI learn)");
+    startTimerHz(8);
     for (int k = 0; k < tf::MacroSlots; ++k) {
         auto& d = dest[(size_t)k]; auto& a = amount[(size_t)k];
         const String did = base + "Dest" + String(k + 1), aid = base + "Amt" + String(k + 1);
@@ -1360,6 +1368,32 @@ MacroUnit::MacroUnit(AudioProcessorValueTreeState& s, int index)
 void MacroUnit::paint(Graphics& g)
 {
     g.setColour(pal::border); g.drawVerticalLine(getWidth() - 1, 6.0f, (float)getHeight() - 6.0f);
+    const bool learning = proc.learningMacro() == idx; const int cc = proc.macroCCFor(idx);
+    if (learning || cc >= 0) { // a small tag under the knob: which controller drives it
+        g.setColour(learning ? pal::accent : pal::dim); g.setFont(pal::font(11.0f));
+        g.drawText(learning ? "MOVE A KNOB" : "CC " + String(cc), Rectangle<int>(4, getHeight() - 14, 74, 13), Justification::centred);
+    }
+}
+
+void MacroUnit::timerCallback()
+{
+    const bool l = proc.learningMacro() == idx; const int cc = proc.macroCCFor(idx);
+    if (l != shownLearning || cc != shownCC) { shownLearning = l; shownCC = cc; repaint(); }
+}
+
+void MacroUnit::mouseDown(const MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) return;
+    PopupMenu m;
+    const int cc = proc.macroCCFor(idx);
+    m.addSectionHeader("Macro " + String(idx + 1) + (cc >= 0 ? "  (CC " + String(cc) + ")" : ""));
+    m.addItem(1, proc.learningMacro() == idx ? "Stop learning" : "MIDI learn: move a controller knob next");
+    m.addItem(2, "Forget controller", cc >= 0);
+    m.showMenuAsync(PopupMenu::Options().withTargetComponent(this), [this](int r) {
+        if (r == 1) proc.learnMacro(proc.learningMacro() == idx ? -1 : idx);
+        if (r == 2) proc.forgetMacro(idx);
+        repaint();
+    });
 }
 
 void MacroUnit::resized()
@@ -1580,6 +1614,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     pitch->add(knob(ids::glide, "Glide"), K);
     pitch->add(knob(ids::driftAmount, "Drift Amt"), K);
     pitch->add(knob(ids::motionSpeed, "Speed"), K);
+    pitch->add(knob("movement", "Movement"), K);
     pitch->addColumn({ &toggle(ids::legato, "LEGATO"), &toggle(ids::punchOnLegato, "PUNCH ON SLIDE") }, 120);
 
     auto* sub = mkPanel("SUB", PageMain, 0);
@@ -1708,7 +1743,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     pacid->add(knob("accentVel", "Accent At"), K);
     auto* pmac = mkPanel("MACROS  (each moves up to three things; the bar sets how far and which way)", PagePlay, 1);
     for (int i = 0; i < tf::NumMacros; ++i) {
-        macroUnits.push_back(std::make_unique<MacroUnit>(proc.apvts, i));
+        macroUnits.push_back(std::make_unique<MacroUnit>(proc, i));
         pmac->add(*macroUnits.back(), 280);
     }
     auto* pbend = mkPanel("PITCH BEND + MOD WHEEL", PagePlay, 0);
