@@ -100,14 +100,14 @@ enum class ModWheelDest { Morph = 0, Filter, Grit, PitchDrop, Scene, Off, Macro1
 enum MacroDest { MD_None = 0, MD_Morph, MD_GritAmount, MD_Bite, MD_GritTone, MD_GritMix, MD_FilterOffset, MD_FilterQ, MD_CombFb,
                  MD_Detune, MD_Width, MD_BodyLevel, MD_TexLevel, MD_TexShift, MD_Scene, MD_Grit2Drive, MD_AmpGain, MD_NoiseLevel,
                  MD_PhaserMix, MD_ChorusMix, MD_DelayMix, MD_SpaceMix, MD_SubLevel, MD_Pitch, MD_MotionSpeed, MD_Accent, MD_QuickCutoff,
-                 MD_OscBLevel, MD_OscBMorph, MD_OscBMod, MD_WarpA, MD_WarpB,
+                 MD_OscBLevel, MD_OscBMorph, MD_OscBMod, MD_WarpA, MD_WarpB, MD_AmpDecay, MD_PunchTime, MD_Punch,
                  MD_Count };
 inline const char* macroDestName(int d)
 {
     static const char* n[MD_Count] = { "-", "Morph", "Grit Amount", "Bite", "Grit Tone", "Grit Mix", "Filter Offset", "Filter Q", "Comb FB",
         "Detune", "Width", "Body Level", "Texture Level", "Texture Shift", "Scene", "Grit 2 Drive", "Amp Gain", "Noise Level",
         "Phaser Mix", "Chorus Mix", "Delay Mix", "Space Mix", "Sub Level", "Pitch", "Motion Speed", "Accent", "Quick Cutoff",
-        "Osc B Level", "Osc B Morph", "Osc B Mod", "Warp A", "Warp B" };
+        "Osc B Level", "Osc B Morph", "Osc B Mod", "Warp A", "Warp B", "Amp Decay", "Punch Time", "Punch" };
     return n[std::clamp(d, 0, MD_Count - 1)];
 }
 constexpr int NumMacros = 4, MacroSlots = 3;
@@ -274,7 +274,7 @@ struct Params
     // scene motion (also stored per scene): rate = 1/4 1/8 1/16 1/32 1/8T 1/16T
     int motionRate = 2; float motionChop = 0.0f, motionWobble = 0.0f;
     // weight: the bass leaning on itself. Squeeze = it compresses and breathes back per note; Pump = it ducks on the beat
-    enum class WeightMode { Off = 0, Squeeze, Pump };
+    enum class WeightMode { Off = 0, Squeeze, Pump, Multiband }; // Multiband: OTT-style, every band pushed toward the same level
     WeightMode weightMode = WeightMode::Off; float weightAmount = 0.5f; int weightRate = 1; // Pump: 1/2 1/4 1/8
     float monoBelow = 100.0f; // Hz; side signal is high-passed here (0 = off)
 
@@ -379,7 +379,7 @@ public:
         for (auto& f : pk2) f.reset();
         for (auto& c : comb) c.reset();
         gritUnitA.reset(); gritUnitB.reset(); ampUnit->reset();
-        noise.reset(); stereoHarm.reset(); wEnv = 0.0f; wGain = 1.0f; for (auto& c : ladder) c.fill(0.0f); accentEnv = accentCharge = 0; pingLeft = 0;
+        noise.reset(); stereoHarm.reset(); wEnv = 0.0f; wGain = 1.0f; for (auto& f : wbLo) f.reset(); for (auto& f : wbHi) f.reset(); wbEnv = {}; wbGain = { 1.0f, 1.0f, 1.0f }; wbCount = 0; wbIn = wbOut = 0; wbNorm = 1; for (auto& c : ladder) c.fill(0.0f); accentEnv = accentCharge = 0; pingLeft = 0;
         for (auto& x : split) x.reset();
         sideHp.reset();
         texture.reset();
@@ -395,6 +395,7 @@ public:
     void noteOn(int note, float velocity)
     {
         const bool wasHeld = !held.empty();
+        if (!active) { wEnv = 0.0f; wGain = 1.0f; wbEnv = {}; wbGain = { 1.0f, 1.0f, 1.0f }; wbIn = wbOut = 0; wbNorm = 1; } // weight starts fresh from silence
         if (held.size() < held.capacity()) held.push_back(note);
         target = (float)note;
         pickNoteScene(velocity);
@@ -433,6 +434,8 @@ public:
 
     void process(float* L, float* R, int n)
     {
+        computeMacroOffsets();
+        applyGlobalMacros(); // first: some macros move envelope times used just below
         const float inv = 1.0f / sr;
         const float glideC = p.glideTime > 0 ? 1.0f - std::exp(-inv / p.glideTime) : 1.0f;
         // decay/release values are "time to fall 60 dB", which is what the knobs should mean
@@ -441,9 +444,6 @@ public:
         const float sceneC = p.sceneGlide > 0 ? 1.0f - std::exp(-inv / p.sceneGlide) : 1.0f;
         const float speed = std::max(p.motionSpeed, 0.01f);
         const int nScenes = std::clamp(p.sceneCount, 1, MaxScenes);
-
-        computeMacroOffsets();
-        applyGlobalMacros();
         // the scene set for this block: stored scenes, with the edit scene taken live from the knobs
         work = p.scenes;
         const int edit = nScenes > 1 ? std::clamp(p.editScene, 0, nScenes - 1) : 0;
@@ -786,6 +786,10 @@ private:
         add01(p.subLevel, macroOff[MD_SubLevel]); add01(p.accent, macroOff[MD_Accent]);
         p.motionSpeed = std::clamp(p.motionSpeed * std::exp2(2.0f * macroOff[MD_MotionSpeed]), 0.1f, 8.0f);
         p.qeCutoff = std::clamp(p.qeCutoff * std::exp2(4.0f * macroOff[MD_QuickCutoff]), 20.0f, 12000.0f);
+        // envelope times scale by up to 4x either way; punch depth moves by up to 24 semitones
+        p.decay = std::clamp(p.decay * std::exp2(2.0f * macroOff[MD_AmpDecay]), 0.005f, 30.0f);
+        p.punchTime = std::clamp(p.punchTime * std::exp2(2.0f * macroOff[MD_PunchTime]), 0.001f, 2.0f);
+        p.punchSemis = std::clamp(p.punchSemis + 24.0f * macroOff[MD_Punch], -24.0f, 48.0f);
     }
     void applySceneMacros(ScenePatch& q) const
     {
@@ -1001,6 +1005,7 @@ private: std::array<Crossover, 2> split; SVF sideHp;
     TextureParams texNow {};
     // ---- weight
     float wEnv = 0.0f, wGain = 1.0f;
+    SVF wbLo[2], wbHi[2]; std::array<float, 3> wbEnv {}, wbGain { 1.0f, 1.0f, 1.0f }; unsigned wbCount = 0; float wbIn = 0, wbOut = 0, wbNorm = 1;
     void applyWeight(float& l, float& r)
     {
         const float a = std::clamp(p.weightAmount, 0.0f, 1.0f);
@@ -1015,6 +1020,42 @@ private: std::array<Crossover, 2> split; SVF sideHp;
             const float over = std::max(0.0f, lvlDb - thr), redDb = over * (1.0f - 1.0f / ratio);
             const float makeup = std::max(0.0f, -8.0f - thr) * (1.0f - 1.0f / ratio); // what a typical bass level (-8 dB RMS) loses
             g = std::pow(10.0f, (makeup - redDb) / 20.0f);
+        } else if (p.weightMode == Params::WeightMode::Multiband) {
+            // three bands (below 120 Hz, 120 Hz - 2.5 kHz, above): each is compressed down when loud and lifted when
+            // quiet, toward one level, like Serum's multiband compressor / OTT. The bands are rebuilt by subtraction,
+            // so with no gain change the signal passes untouched
+            float lo[2], hi[2], md[2]; const float in[2] = { l, r };
+            if ((wbCount++ & 63) == 0) for (int c = 0; c < 2; ++c) { wbLo[c].set(120.0f, 0.5f, sr); wbHi[c].set(2500.0f, 0.5f, sr); }
+            for (int c = 0; c < 2; ++c) {
+                float a1, b1, h1, a2, b2, h2;
+                wbLo[c].tick(in[c], a1, b1, h1); lo[c] = a1;
+                wbHi[c].tick(in[c], a2, b2, h2); hi[c] = h2;
+                md[c] = in[c] - lo[c] - hi[c];
+            }
+            const float att = 1.0f - std::exp(-1.0f / (0.008f * sr)), rel = 1.0f - std::exp(-1.0f / (0.12f * sr));
+            float* bands[3] = { lo, md, hi };
+            float outB[2] = { 0, 0 };
+            static const float targetDb[3] = { -12.0f, -16.0f, -18.0f }; // the top pulled up hardest: the OTT fizz
+            for (int b = 0; b < 3; ++b) {
+                const float x2 = 0.5f * (bands[b][0] * bands[b][0] + bands[b][1] * bands[b][1]);
+                wbEnv[b] += (x2 > wbEnv[b] ? att : rel) * (x2 - wbEnv[b]);
+                const float lvl = 10.0f * std::log10(wbEnv[b] + 1e-10f);
+                float gDb = (targetDb[b] - lvl) * 0.75f * a;                  // down when above, up when below
+                const float upMax = b == 0 || lvl < -75.0f ? 0.0f : 12.0f * a; // the lows are only ever pushed down; silence is left alone
+                gDb = std::clamp(gDb, -24.0f, upMax);
+                const float tg = std::pow(10.0f, gDb / 20.0f);
+                wbGain[b] += (tg > wbGain[b] ? 0.0004f : 0.01f) * (tg - wbGain[b]); // lifts ease in (~50 ms), cuts are fast
+                outB[0] += bands[b][0] * wbGain[b]; outB[1] += bands[b][1] * wbGain[b];
+            }
+            // loudness-neutral: a slow follower keeps the output at the input's level, so it gets denser, not louder
+            const float slow = 1.0f - std::exp(-1.0f / (0.3f * sr));
+            wbIn += slow * (0.5f * (l * l + r * r) - wbIn);
+            wbOut += slow * (0.5f * (outB[0] * outB[0] + outB[1] * outB[1]) - wbOut);
+            const float norm = std::clamp(std::sqrt((wbIn + 1e-9f) / (wbOut + 1e-9f)), 0.25f, 2.0f);
+            if (wbIn > 1e-5f) wbNorm += 0.002f * (norm - wbNorm); // hold it through silence and tails, or the next note starts at the wrong level
+            outB[0] *= wbNorm; outB[1] *= wbNorm;
+            l = outB[0]; r = outB[1];
+            return;
         } else {
             // a ghost kick on every beat (or half / eighth): the bass ducks hard at the start and swells back
             static const float rates[3] = { 2.0f, 1.0f, 0.5f };

@@ -1071,7 +1071,159 @@ inline std::vector<FactoryPreset> factoryPresets()
           p.scenes[1] = morphs(p, [](Params& q) { q.motionRate = 0; q.motionChop = 0.85f; q.filterOffsetOct = 0.4f; });
           p.scenes[2] = morphs(p, [](Params& q) { q.motionRate = 2; q.motionWobble = 1.5f; q.driveAmount = 1.5f; q.filterOffsetOct = 0.6f; q.filterQ = 2; });
           p.scenes[3] = morphs(p, [](Params& q) { q.table = 1; q.morphOffset = 0.2f; q.filterMode = FilterMode::PeakComb; q.combFb = 0.5f; q.filterQ = 2; q.motionRate = 0; q.motionWobble = 0.6f; });
-          add("SCENE MORPHS", "Wave Shifter", p); }
+          add("SCENE MORPHS", "Wave Faces", p); }
+    }
+
+    // ---- NEO-GRIME, built from the settings inside twelve of Pholo's Serum basses (read from the preset files).
+    // What they share: plain shapes (sine / triangle / square / saw blends, not exotic tables), stacked 4-8 voices
+    // wide, played two or three octaves down, a sub underneath, a 12 dB low-pass set low (~60-300 Hz) with some
+    // resonance that an envelope opens, glide, and the grit AFTER the filter (Serum's diode distortion), then
+    // chorus / dimension and a multiband compressor. The grit after a dark filter, then every band pushed to the same level,
+    // is where the warm, thick, heavy sound comes from. No noise oscillator in any of them; mono with portamento.
+    {
+        const int BASIC = tableMenuIndex("Basic Shapes"), VOWEL = tableMenuIndex("Vowel Sweep");
+        const auto postGrit = chainWith({ BlkFilter, BlkGritA, BlkGritB, BlkEnv, BlkAmp, BlkPhaser, BlkChorus, BlkDelay, BlkSpace });
+        auto ng = [&](float shape, int voices, float detune, float cutHz, float reso, float drive) { Params p = base();
+            p.table = BASIC; p.morph = Lane{ {0, shape} }; p.unison = voices; p.detuneCents = detune; p.width = 0.9f; p.toneLevel = 0.75f;
+            p.subLevel = 0.7f; p.punchSemis = 0; p.glideTime = 0.08f; p.legato = true; p.splitHz = 0; p.monoBelow = 0; p.toneLowCut = 25; // stacks carry the lows, wide
+            p.chain = postGrit; p.drive = Lane{ {0, 0.0f} }; p.bite = 0.0f;                      // nothing before the filter
+            p.blockOn[BlkGritB] = true; p.grit2Type = GritType::OdSilicon; p.grit2Drive = drive; p.grit2Tone = 0.45f; p.grit2Mix = 1.0f;
+            p.filterMode = FilterMode::LowPass12; p.filterQ = 0.7f + 4.0f * reso; p.keyTrack = 0.5f;
+            p.filterHz = Lane{ {0, cutHz * 6.0f}, {0.35f, cutHz, -1} };                          // the envelope opens it, then it settles low
+            p.fx.chorusMix = 0.35f; p.weightMode = Params::WeightMode::Multiband; p.weightAmount = 0.5f; // Serum's multiband compressor (OTT-style)
+            p.analogSat = AnalogSat::Tape; p.analogAmount = 0.3f;
+            p.sustain = 1.0f; p.decay = 1.0f; p.release = 0.12f; p.glue = 0.2f; p.outGain = 0.42f; return p; };
+        { Params p = ng(0.35f, 4, 18, 150, 0.30f, 0.6f); // after "Security": between triangle and square, a sine an octave up, a slow swell
+          p.warpAMode = (int)WarpMode::Sync; p.warpA = 0.12f;
+          p.oscBOn = true; p.oscBTable = BASIC; p.oscBMorph = 0.0f; p.oscBSemi = 12; p.oscBLevel = 0.45f; p.oscBUnison = 1;
+          p.filterHz = Lane{ {0, 150}, {0.05f, 600, -1}, {0.4f, 260, -1} }; p.glideTime = 0.15f; p.release = 0.4f;
+          add("NEO-GRIME", "Grime Security", p); }
+        { Params p = ng(0.4f, 8, 19, 300, 0.24f, 0.5f); // after "Smile": eight voices of basic shapes plus seven of triangle, asym grit after the filter, plate
+          p.oscBOn = true; p.oscBTable = BASIC; p.oscBMorph = 0.41f; p.oscBLevel = 0.5f; p.oscBUnison = 7; p.oscBDetune = 17;
+          p.oscBMorph = 0.33f; p.grit2Type = GritType::OdLed; p.grit2Tone = 0.3f; p.fx.spaceMix = 0.15f; p.fx.spaceDecay = 1.2f; p.fx.spaceDuck = 0.6f;
+          p.sustain = 0.46f; p.decay = 2.0f; p.release = 0.1f; p.subLevel = 0.47f; p.attack = 0.037f;
+          add("NEO-GRIME", "Grime Smile", p); }
+        { Params p = ng(0.5f, 5, 21, 70, 0.32f, 0.55f); // after "Apple": a metallic single cycle over a basic shape, both pitch-dropped, a long filter fall
+          p.table = 8; p.punchSemis = 12; p.punchTime = 0.09f; p.punchOnLegato = true;
+          p.oscBOn = true; p.oscBTable = BASIC; p.oscBMorph = 0.42f; p.oscBLevel = 0.55f; p.oscBUnison = 5; p.oscBDetune = 20;
+          p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, 1800}, {4.3f, 160, -1} }; p.sustain = 0.4f; p.decay = 1.35f; p.release = 3.0f; p.glideTime = 0.12f; p.subLevel = 0.0f;
+          add("NEO-GRIME", "Grime Apple", p); }
+        { Params p = ng(0.0f, 7, 17, 120, 0.03f, 0.55f); // after "Connect": a sine hard-synced half-way, seven wide, short and bouncy
+          p.warpAMode = (int)WarpMode::Sync; p.warpA = 0.52f;
+          p.sustain = 0.11f; p.decay = 1.0f; p.release = 0.6f; p.legato = false; p.glideTime = 0.0f; p.subLevel = 0.75f;
+          // its FX: downsampled grit, a phaser on the beat, a plain compressor, a gentle low-pass at the end
+          p.grit2Type = GritType::Classic; p.grit2Tone = 0.7f; p.fx.phaserMode = PhaserMode::Synced; p.fx.phaserSync = 1; p.fx.phaserMix = 0.45f;
+          p.weightMode = Params::WeightMode::Squeeze; p.weightAmount = 0.45f; p.fx.chorusMix = 0.0f;
+          add("NEO-GRIME", "Grime Connect", p); }
+        { Params p = ng(1.0f, 2, 4, 100, 0.16f, 0.5f); // after "Envy": two voices of square and saw, the filter swells in slowly
+          p.table = tableMenuIndex("Odd to Even"); p.morph = Lane{ {0, 0.0f} };
+          p.oscBOn = true; p.oscBTable = BASIC; p.oscBMorph = 1.0f; p.oscBLevel = 0.55f; p.oscBUnison = 2; p.oscBDetune = 4;
+          p.filterHz = Lane{ {0, 100}, {0.36f, 900, 1}, {1.4f, 250, -1} }; p.attack = 0.16f; p.release = 0.15f; p.subLevel = 0.52f;
+          p.grit2Type = GritType::Classic; p.grit2Tone = 0.55f; p.weightMode = Params::WeightMode::Off; p.fx.chorusMix = 0.0f; // just soft clip, nothing else
+          add("NEO-GRIME", "Grime Envy", p); }
+        { Params p = ng(0.5f, 6, 15, 60, 0.10f, 0.45f); // after "Knock": a vocal-ish table, closed filter knocked open, short decay
+          p.table = tableMenuIndex("Formant"); p.morph = Lane{ {0, 0.45f} };
+          p.filterHz = Lane{ {0, 3000}, {0.25f, 60, -1} }; p.sustain = 0.39f; p.decay = 0.85f; p.release = 0.7f; p.legato = false; p.glideTime = 0.0f;
+          // its FX: hyper/dimension, a free phaser, a ping-pong quarter-note delay through a band-pass (~2 kHz), no compressor
+          p.fx.chorusMix = 0.4f; p.fx.phaserMode = PhaserMode::Free; p.fx.phaserRateHz = 0.4f; p.fx.phaserMix = 0.35f;
+          p.fx.delayMix = 0.2f; p.fx.delaySync = true; p.fx.delayPingPong = true; p.fx.delayDiv = 6; p.fx.delayFeedback = 0.3f;
+          p.fx.delayLowCut = 900; p.fx.delayHighCut = 4500; p.weightMode = Params::WeightMode::Off;
+          add("NEO-GRIME", "Grime Knock", p); }
+        { Params p = ng(0.6f, 3, 20, 130, 0.32f, 0.6f); // after "UMP": synced, a long fall, a fast filter pluck, a little glide
+          p.warpAMode = (int)WarpMode::Sync; p.warpA = 0.37f;
+          p.oscBOn = true; p.oscBTable = VOWEL; p.oscBMorph = 0.7f; p.oscBLevel = 0.3f; p.oscBUnison = 1;
+          p.filterHz = Lane{ {0, 2200}, {0.34f, 130, -1} }; p.sustain = 0.0f; p.decay = 6.0f; p.release = 0.1f; p.glideTime = 0.16f;
+          p.punchSemis = 7; p.punchTime = 0.09f; p.punchOnLegato = true; // Env 2 -> master tune: every note drops into place
+          p.grit2Type = GritType::Muff; p.fx.spaceMix = 0.18f; p.fx.spaceDecay = 2.5f; p.fx.spaceDuck = 0.6f;
+          p.weightMode = Params::WeightMode::Squeeze; p.weightAmount = 0.4f;
+          add("NEO-GRIME", "Grime UMP", p); }
+        { Params p = ng(0.66f, 5, 21, 300, 0.26f, 0.75f); // after "Hang": square-ish, both oscillators fall ~17 semitones over 0.4 s, hard clip after the filter
+          p.oscBOn = true; p.oscBTable = BASIC; p.oscBMorph = 0.64f; p.oscBLevel = 0.55f; p.oscBUnison = 5; p.oscBDetune = 21;
+          p.punchSemis = 17; p.punchTime = 0.12f; p.punchOnLegato = true; p.glideTime = 0.12f;
+          p.grit2Type = GritType::Classic; p.grit2Tone = 0.6f; p.attack = 0.1f; p.release = 0.8f; p.subLevel = 0.46f;
+          p.fx.chorusMix = 0.45f; p.weightMode = Params::WeightMode::Off;                       // hyper/dimension, hard clip and EQ: no compressor
+          add("NEO-GRIME", "Grime Hang", p); }
+        { Params p = ng(0.47f, 4, 22, 150, 0.24f, 0.6f); // after "Rain": a slow 440 ms swell, then a low-pass that rises and falls over each bar
+          p.oscBOn = true; p.oscBTable = BASIC; p.oscBMorph = 0.66f; p.oscBSemi = 12; p.oscBLevel = 0.35f; p.oscBUnison = 1;
+          p.attack = 0.44f; p.release = 0.05f; p.legato = false; p.glideTime = 0.0f; p.subLevel = 0.75f;
+          p.filterHz = Lane{ {0, 180}, {0.8f, 1100, -1}, {3.0f, 1100}, {4.0f, 400, 1} }; p.filterHz.loop = true; p.filterHz.sync = true; p.filterHz.freeRun = false;
+          p.fx.chorusMix = 0.4f; p.fx.spaceMix = 0.18f; p.fx.spaceDecay = 1.5f; p.fx.spaceDuck = 0.6f; // hyper/dimension, multiband, plate
+          add("NEO-GRIME", "Grime Rain", p); }
+        { Params p = ng(0.0f, 1, 0, 400, 0.10f, 0.7f); // after "Sport": one plain voice, asym grit after the filter darkened at ~330 Hz, multiband
+          p.oscBOn = true; p.oscBTable = BASIC; p.oscBMorph = 1.0f; p.oscBLevel = 0.6f; p.oscBUnison = 1; p.oscBFine = 20;
+          p.grit2Type = GritType::OdLed; p.grit2Tone = 0.25f; p.filterHz = Lane{ {0, 2400}, {0.35f, 650, -1} };
+          p.fx.eqHighGain = -6; p.fx.eqHighFreq = 5000; p.fx.chorusMix = 0.35f; p.glideTime = 0.06f;
+          add("NEO-GRIME", "Grime Sport", p); }
+        { Params p = ng(0.08f, 7, 19, 3500, 0.26f, 0.45f); // after "TAKE": seven voices of an almost-sine, the filter mostly open, tape, a plain compressor
+          p.grit2Type = GritType::OdSilicon; p.grit2Mix = 0.6f; p.analogSat = AnalogSat::Tape; p.analogAmount = 0.6f;
+          p.filterHz = Lane{ {0, 3500} }; p.release = 1.3f; p.sustain = 0.68f; p.decay = 0.5f; p.glideTime = 0.12f; p.subLevel = 0.47f;
+          p.weightMode = Params::WeightMode::Squeeze; p.weightAmount = 0.35f;
+          add("NEO-GRIME", "Grime Take", p); }
+        { Params p = ng(0.55f, 1, 0, 260, 0.27f, 0.75f); // after "Who": nothing sounds until a half-note pulse re-strikes it, opening the filter as it falls
+          p.table = VOWEL; p.morph = Lane{ {0, 0.35f} }; p.subLevel = 0.0f;
+          p.ampLane = Lane{ {0, 1.0f}, {2.0f, 0.06f, -3} }; p.ampLane.loop = true; p.ampLane.sync = true; p.ampLane.freeRun = false;
+          p.filterHz = Lane{ {0, 2600}, {2.0f, 260, -3} }; p.filterHz.loop = true; p.filterHz.sync = true; p.filterHz.freeRun = false;
+          p.warpAMode = (int)WarpMode::BendPlus; p.warpA = 0.15f; p.fx.spaceMix = 0.2f; p.fx.spaceDecay = 2.5f; p.fx.spaceDuck = 0.6f;
+          p.weightMode = Params::WeightMode::Squeeze; p.weightAmount = 0.35f;
+          add("NEO-GRIME", "Grime Who", p); }
+        { Params p = base(); // after "Bass Kill" (play at C1): a two-voice sine with an 808 pitch knock, a dark driven low-pass
+          // that the same envelope flicks open, then distortion (Serum's Sine Shaper) and a high shelf. No compressor.
+          // Matched against a render of the original: harmonic profile, level over time and width all within a few dB
+          // Macros as in the original: 1 shorten, 2 decay (of the knock), 3 dirt, 4 drive
+          p.table = BASIC; p.morph = Lane{ {0, 0.02f} }; p.unison = 2; p.detuneCents = 8; p.width = 0.55f; p.toneLevel = 0.85f;
+          p.subLevel = 0.0f; p.monoBelow = 0; p.toneLowCut = 20; // the oscillator carries the fundamental itself, wide all the way down (side -5 dB) p.legato = true; p.glideTime = 0.15f;
+          p.punchSemis = 11; p.punchTime = 0.028f; p.punchShape = 0.0f; p.punchOnLegato = true;
+          p.drive = Lane{ {0, 0.3f} }; p.gritType = GritType::OdSilicon; p.splitHz = 0; p.bite = 0.0f;   // the filter's own drive
+          p.filterMode = FilterMode::LowPass12; p.filterHz = Lane{ {0, 16000}, {0.12f, 108, -2} }; p.filterQ = 1.0f; p.keyTrack = 0.0f;
+          p.blockOn[BlkGritB] = true; p.grit2Type = GritType::Classic; p.grit2Drive = 1.2f; p.grit2Tone = 0.8f; p.grit2Mix = 0.25f; // measured: a hard clip blended in matches the original's shelf of odd harmonics
+          p.fx.eqHighGain = 4; p.fx.eqHighFreq = 3000; // the buzz shelf
+          p.analogSat = AnalogSat::Tape; p.analogAmount = 0.0f; p.weightMode = Params::WeightMode::Off; // no saturation (and keeps the warm default off)
+          p.attack = 0.001f; p.sustain = 0.14f; p.decay = 10.0f; p.release = 1.5f; p.glue = 0.1f;
+          p.macroSlots[0] = { { { MD_AmpDecay, -1.0f }, { MD_None, 1.0f }, { MD_None, 1.0f } } };
+          p.macroSlots[1] = { { { MD_PunchTime, 1.0f }, { MD_None, 1.0f }, { MD_None, 1.0f } } };
+          p.macroSlots[2] = { { { MD_GritAmount, 0.6f }, { MD_Grit2Drive, 0.3f }, { MD_None, 1.0f } } };
+          p.macroSlots[3] = { { { MD_Grit2Drive, 0.62f }, { MD_None, 1.0f }, { MD_None, 1.0f } } };
+          p.macro = { 0.5f, 0.0f, 0.0f, 0.25f };
+          add("NEO-GRIME", "Grime Kill", p); }
+    }
+
+    // ---- refresh of the older presets (the ones written before OSC B and Weight existed): a second oscillator where a
+    // genre stacks two, and OTT-style multiband weight where a genre leans on it. Presets that already set either keep theirs.
+    {
+        auto has = [](const std::string& c, std::initializer_list<const char*> l) { for (auto* x : l) if (c == x) return true; return false; };
+        for (auto& fp : v) {
+            auto& p = fp.p; const auto& c = fp.category;
+            if (c == "NEO-GRIME" || c == "KOAN SOUND" || fp.name.rfind("SOPHIE", 0) == 0) continue;
+            bool changed = false;
+            if (! p.oscBOn) {
+                if (has(c, { "ROLLERS & REESE", "WAVE" })) {         // a second, slightly brighter stack of the same table
+                    p.oscBOn = true; p.oscBTable = p.table; p.oscBMorph = std::min(1.0f, p.morph.eval(0) + 0.15f);
+                    p.oscBLevel = 0.35f; p.oscBUnison = 3; p.oscBDetune = 12; changed = true;
+                } else if (has(c, { "NEURO", "GRIT & INDUSTRIAL" })) { // fizz an octave up for the top end to bite on
+                    p.oscBOn = true; p.oscBTable = tableMenuIndex("Analog Saw"); p.oscBMorph = 0.8f; p.oscBSemi = 12;
+                    p.oscBLevel = 0.25f; p.oscBUnison = 3; p.oscBDetune = 14; changed = true;
+                } else if (c == "80s") {                              // the classic second oscillator: a pulse, a few cents off
+                    p.oscBOn = true; p.oscBTable = tableMenuIndex("Juno Pulse"); p.oscBMorph = 0.3f; p.oscBFine = 7;
+                    p.oscBLevel = 0.3f; p.oscBUnison = 1; changed = true;
+                } else if (c == "HYPERPOP") {                         // a glossy triangle an octave up
+                    p.oscBOn = true; p.oscBTable = tableMenuIndex("Basic Shapes"); p.oscBMorph = 0.33f; p.oscBSemi = 12;
+                    p.oscBLevel = 0.25f; p.oscBUnison = 1; changed = true;
+                }
+            }
+            if (p.weightMode == Params::WeightMode::Off && p.sceneCount <= 1) { // scene presets keep their level-matched balance
+                if (has(c, { "ROLLERS & REESE", "WAVE", "NEURO", "GRIME & NEURO", "HYPERPOP", "TAIL MOTION", "MOVEMENT",
+                             "SLIDES & FORMANT", "SCENE MORPHS", "GRIT & INDUSTRIAL", "AMP & DRIVE", "TEXTURE" })) {
+                    p.weightMode = Params::WeightMode::Multiband; p.weightAmount = c == "HYPERPOP" ? 0.5f : 0.35f; changed = true;
+                }
+            }
+            if (changed) p.outGain *= has(c, { "HYPERPOP", "TEXTURE" }) ? 0.6f : 0.7f; // OSC B and the denser bands add level
+        }
+        // a few that still peak over 0 dB on a hard-played phrase
+        for (auto& fp : v) {
+            static const std::pair<const char*, float> trims[] = { { "Round Robin Rider", 0.8f }, { "Foundry", 0.9f }, { "Koan Morph", 0.9f },
+                                                                   { "Neuro FM Grind", 0.9f }, { "Fuzz Wall", 0.9f }, { "Bubble 808", 0.95f }, { "Shapeshifter", 0.88f } };
+            for (auto& [n, g] : trims) if (fp.name == n) fp.p.outGain *= g;
+        }
     }
 
     // a warm starting point: every preset that doesn't choose its own saturation gets a little tape

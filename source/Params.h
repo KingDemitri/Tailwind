@@ -54,7 +54,7 @@ inline const std::vector<ExtraParam>& extraParams()
                       float (*g)(const P&), void (*st)(P&, float)) { v.push_back({ ExtraParam::Choice, id, name, 0, (float)opts.size() - 1, (float)def, 0, "", opts, true, g, st }); };
         auto bo = [&](const char* id, const char* name, bool def,
                       float (*g)(const P&), void (*st)(P&, float)) { v.push_back({ ExtraParam::Bool, id, name, 0, 1, def ? 1.0f : 0.0f, 0, "", { "Off", "On" }, true, g, st }); };
-        const juce::StringArray gritTypes { "Classic", "Overdrive L", "Overdrive N", "Overdrive S", "Muff Fuzz" };
+        const juce::StringArray gritTypes { "Classic", "Overdrive L", "Overdrive N", "Overdrive S", "Muff Fuzz", "Sine Fold" };
         ch("gritType", "Grit Type", gritTypes, 0, [](const P& p) { return (float)(int)p.gritType; }, [](P& p, float x) { p.gritType = (tf::GritType)(int)std::lround(x); });
         fl("gritTone", "Grit Tone", 0, 1, 0.5f, 0, "", [](const P& p) { return p.gritTone; }, [](P& p, float x) { p.gritTone = x; });
         fl("gritMix", "Grit Mix", 0, 1, 1, 0, "", [](const P& p) { return p.gritMix; }, [](P& p, float x) { p.gritMix = x; });
@@ -109,7 +109,7 @@ inline const std::vector<ExtraParam>& extraParams()
         fl("motionChop", "Scene Motion Chop", 0, 1, 0, 0, "", [](const P& p) { return p.motionChop; }, [](P& p, float x) { p.motionChop = x; });
         fl("motionWobble", "Scene Motion Wobble", 0, 4, 0, 0, "oct", [](const P& p) { return p.motionWobble; }, [](P& p, float x) { p.motionWobble = x; });
         // ---- weight
-        ch("weightMode", "Weight Mode", { "Off", "Squeeze", "Pump" }, 0, [](const P& p) { return (float)(int)p.weightMode; }, [](P& p, float x) { p.weightMode = (tf::Params::WeightMode)(int)std::lround(x); });
+        ch("weightMode", "Weight Mode", { "Off", "Squeeze", "Pump", "Multiband" }, 0, [](const P& p) { return (float)(int)p.weightMode; }, [](P& p, float x) { p.weightMode = (tf::Params::WeightMode)(int)std::lround(x); });
         fl("weightAmount", "Weight Amount", 0, 1, 0.5f, 0, "", [](const P& p) { return p.weightAmount; }, [](P& p, float x) { p.weightAmount = x; });
         ch("weightRate", "Weight Pump Rate", { "1/2", "1/4", "1/8" }, 1, [](const P& p) { return (float)p.weightRate; }, [](P& p, float x) { p.weightRate = (int)std::lround(x); });
         // ---- transient layer
@@ -456,7 +456,8 @@ inline void writeParamsToState(juce::AudioProcessorValueTreeState& s, const tf::
     set(ids::motionSpeed, p.motionSpeed); set(ids::driftAmount, p.driftAmount); set(ids::morphOffset, p.morphOffset);
     set(ids::driveAmount, p.driveAmount); set(ids::filterOffset, p.filterOffsetOct);
     set(ids::glue, p.glue); set(ids::monoBelow, p.monoBelow);
-    set(ids::outGain, -3.0f);
+    // a preset's own level trim, relative to the engine's default (0.8 = the usual -3 dB on the Output knob)
+    set(ids::outGain, juce::jlimit(-24.0f, 6.0f, -3.0f + juce::Decibels::gainToDecibels(std::max(p.outGain, 1e-4f) / 0.8f)));
     set(ids::sceneCount, (float)(std::clamp(p.sceneCount, 1, tf::MaxScenes) - 1)); set(ids::sceneMode, (float)(int)p.sceneNoteMode);
     set(ids::sceneMacro, p.sceneMacro); set(ids::sceneGlide, p.sceneGlide * 1000); set(ids::levelMatch, p.levelMatch ? 1.f : 0.f);
     set(ids::splitHz, p.splitHz);

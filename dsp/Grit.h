@@ -12,7 +12,7 @@
 
 namespace tf {
 
-enum class GritType { Classic = 0, OdLed, OdOpAmp, OdSilicon, Muff, Count };
+enum class GritType { Classic = 0, OdLed, OdOpAmp, OdSilicon, Muff, SineFold, Count };
 constexpr int NumGritTypes = (int)GritType::Count;
 
 struct OnePole
@@ -178,6 +178,19 @@ private:
                 y = s.muffMid.lp(s.dcMuff.tick(y));
                 const float lo = s.muffToneLp.lp(y), hi = s.muffToneHp.hp(y);
                 return (lo + (hi - lo) * tone) * trimFor(type, dv);  // the scoop lives between the two
+            }
+            case GritType::SineFold: {
+                // a sine shaper (Serum's "Sine Shaper"): gentle warmth at first, then the wave folds back on itself
+                // and grows new harmonics, even from a pure sine
+                const float g = 0.6f + 6.0f * dv; // low settings only round the peaks; it folds over from about a third up
+                auto sh = [g](float v) { return std::sin(1.5707963f * g * std::clamp(v, -3.0f, 3.0f)); };
+                float y = hq ? s.os[5].run(x, sh) : sh(x);
+                y = s.dc.tick(y);
+                if (std::abs(tone - 0.5f) > 1e-4f) {
+                    const float lp = s.classicTone.lp(y);
+                    y = tone < 0.5f ? y + (lp - y) * (0.5f - tone) * 2.0f : y + (y - lp) * (tone - 0.5f) * 2.0f;
+                }
+                return y * trimFor(type, dv);
             }
             case GritType::Count: break;
         }

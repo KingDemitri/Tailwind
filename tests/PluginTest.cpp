@@ -172,7 +172,8 @@ int main(int argc, char** argv)
             if (spec) *spec = std::vector<float>(L.begin() + 12000, L.begin() + 12000 + 32768);
             return 10.0 * std::log10(acc / (double)(L.size() - 12000));
         };
-        const char* names[] = { "Classic", "OD L", "OD N", "OD S", "Muff" };
+        const char* names[] = { "Classic", "OD L", "OD N", "OD S", "Muff", "Sine Fold" };
+        static_assert(sizeof(names) / sizeof(names[0]) == (size_t)tf::NumGritTypes, "name every grit type");
         for (float drive : { 0.3f, 0.8f }) {
             const double ref = renderGrit(tf::GritType::Classic, drive, false, 36);
             std::printf("grit types at drive %.1f:", drive);
@@ -463,6 +464,18 @@ int main(int argc, char** argv)
         const double duck = db(pu, 48000 + 500, 48000 + 2400), back = db(pu, 48000 + 18000, 48000 + 23000);
         std::printf("weight pump: %.1f dB just after the beat, %.1f dB late in it\n", duck, back);
         CHECK(back - duck > 6, "weight pump does not duck on the beat");
+        // multiband: a dark, loud bass gets its quiet top lifted and its loud low end held back
+        auto band = [](const std::vector<float>& x, double lo, double hi) {
+            const int n = 32768; std::vector<double> re(x.begin() + 40000, x.begin() + 40000 + n); double e = 0;
+            for (int k = (int)(lo * n / 48000); k < (int)(hi * n / 48000); ++k) { double c = 0, sn = 0;
+                for (int i = 0; i < n; i += 4) { const double ph = 2 * M_PI * k * i / n; c += re[(size_t)i] * std::cos(ph); sn += re[(size_t)i] * std::sin(ph); }
+                e += c * c + sn * sn; }
+            return 10 * std::log10(e + 1e-12); };
+        auto bright = run([](tf::Params& q) { q.filterHz = tf::Lane{ { 0, 2500 } }; });
+        auto mb = run([](tf::Params& q) { q.filterHz = tf::Lane{ { 0, 2500 } }; q.weightMode = tf::Params::WeightMode::Multiband; q.weightAmount = 1; });
+        const double tilt = (band(mb, 3000, 6000) - band(mb, 40, 100)) - (band(bright, 3000, 6000) - band(bright, 40, 100));
+        std::printf("weight multiband: the top rose %.1f dB against the lows\n", tilt);
+        CHECK(tilt > 4, "weight multiband does not even out the bands");
     }
 
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap

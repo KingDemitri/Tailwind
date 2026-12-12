@@ -207,6 +207,18 @@ inline const std::vector<TableDef>& builtinTables()
             return 0.25 / n + std::exp(-0.5 * std::pow((n - f1) / 1.1, 2)) + 0.6 * std::exp(-0.5 * std::pow((n - f2) / 1.8, 2)); } },
         { "Odd to Even", nullptr, [](int n, double m) { // hollow (odd harmonics, square-like) to full (saw)
             return n > 200 ? 0.0 : (n % 2 == 1 ? 1.0 : m) / n; } },
+        { "Basic Shapes", nullptr, [](int n, double m) { // sine - triangle - square - saw, blended in between
+            if (n > 400) return 0.0;
+            auto shape = [n](int k) -> double {
+                switch (k) {
+                    case 0: return n == 1 ? 1.0 : 0.0;                                                    // sine
+                    case 1: return n % 2 == 1 ? ((n / 2) % 2 == 0 ? 1.0 : -1.0) / ((double)n * n) : 0.0; // triangle
+                    case 2: return n % 2 == 1 ? 1.0 / n : 0.0;                                            // square
+                    default: return 1.0 / n;                                                              // saw
+                }
+            };
+            const double pos = std::clamp(m, 0.0, 1.0) * 3.0; const int i = std::min((int)pos, 2); const double f = pos - i;
+            return shape(i) * (1.0 - f) + shape(i + 1) * f; } },
     };
     return defs;
 }

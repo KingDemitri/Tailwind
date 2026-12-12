@@ -111,6 +111,12 @@ static std::vector<Note> patternRaw(const std::string& cat, const std::string& n
         for (int b = 0; b < 16; ++b) s.push_back({ (float)b, fc ? 0.85f : 0.7f, fc ? mel[b % 8] : 29, 1 });
         return s;
     }
+    if (cat == "NEO-GRIME") { // grime phrasing: short notes and held ones, a slide, around C2 (the presets sit two octaves down)
+        std::vector<Note> s; const float t[8] = { 0, 0.75f, 1.5f, 2, 4, 4.75f, 5.5f, 6 }; const float len[8] = { 0.5f, 0.5f, 0.4f, 1.8f, 0.5f, 0.5f, 0.4f, 1.9f };
+        const int nn[8] = { 38, 38, 41, 36, 38, 38, 43, 41 };
+        for (int i = 0; i < 8; ++i) s.push_back({ t[i], len[i], nn[i], 1 });
+        return s;
+    }
     if (cat == "SCENE MORPHS") { // the same note over and over, so every scene gets its turn (twice)
         std::vector<Note> s; const int nn[8] = { 29, 29, 29, 29, 32, 32, 27, 27 };
         for (int b = 0; b < 8; ++b) s.push_back({ b * 2.0f, 1.9f, nn[b], 1 });
