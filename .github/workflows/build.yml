@@ -6,14 +6,8 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
-    inputs:
-      mac:
-        description: "Also build for Mac (Mac minutes cost about 6x Windows on private repos)"
-        type: boolean
-        default: false
 
-# Cost control for a private repo: every push runs only the Linux tests. The ASan check and the Windows
-# build run when asked: the Run workflow button, a v* tag, or "[full]" in the commit message.
+# The repo is public, so standard runners are free: every push builds and checks everything, Mac included.
 
 jobs:
   test-linux:
@@ -54,7 +48,6 @@ jobs:
 
   asan-linux:
     # pluginval against an AddressSanitizer build: catches heap corruption where it happens, not at exit
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[full]')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +71,6 @@ jobs:
           done
 
   windows:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[full]')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -151,8 +143,6 @@ jobs:
           path: dist
 
   macos:
-    # Mac minutes cost the most on private repos: only when asked (Run workflow with "mac" ticked) or for tagged releases
-    if: (github.event_name == 'workflow_dispatch' && inputs.mac) || startsWith(github.ref, 'refs/tags/')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
