@@ -1199,6 +1199,9 @@ inline std::vector<FactoryPreset> factoryPresets()
             p.filterMode = FilterMode::LowPass24; p.filterHz = Lane{ {0, drop ? 1000.0f : 300.0f} }; p.filterQ = 0.7f; p.keyTrack = 0;
             p.drive = Lane{ {0, drop ? 0.2f : 0.1f} }; p.gritType = GritType::OdSilicon; p.gritMix = 0.7f;
             p.fx.chorusMix = drop ? 0.3f : 0.0f; p.analogSat = AnalogSat::Tape; p.analogAmount = 0.25f;
+            if (! drop) { // the original had a phaser in the chain: low and slow, it gives the intro its near-full stereo
+                p.fx.phaserMode = PhaserMode::Free; p.fx.phaserMix = 1.0f; p.fx.phaserRateHz = 0.5f; p.fx.phaserFeedback = 0.3f;
+                p.fx.phaserStages = 0; p.fx.phaserCenter = 150.0f; p.fx.phaserDepth = 1.0f; }
             p.sustain = 1.0f; p.decay = 1.0f; p.release = 0.15f; p.glue = 0.2f; p.outGain = 0.6f;
             // macro 1 takes either one most of the way to the other: the filter, grit and chorus between intro and drop
             p.macroSlots[0] = { { { MD_FilterOffset, drop ? -0.43f : 0.43f }, { MD_GritAmount, drop ? -0.05f : 0.05f }, { MD_ChorusMix, drop ? -0.3f : 0.3f } } };
