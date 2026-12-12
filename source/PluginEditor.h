@@ -324,13 +324,15 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseUp(const juce::MouseEvent&) override;
+    void setHelp(bool on); // the ? button: hover tips on every control
 private:
     void step(int d);
     void showMenu();
     void showOptions();
     void saveAs();
     TailformProcessor& proc;
-    juce::TextButton prev { "<" }, next { ">" }, nameBtn, saveBtn { "SAVE" }, initBtn { "INIT" }, varyBtn { "VARY" };
+    juce::TextButton prev { "<" }, next { ">" }, nameBtn, saveBtn { "SAVE" }, initBtn { "INIT" }, varyBtn { "VARY" }, helpBtn { "?" };
+    std::unique_ptr<juce::TooltipWindow> tips;
     UndoArrowButton undoBtn { false }, redoBtn { true };
     std::unique_ptr<juce::FileChooser> chooser;
 };

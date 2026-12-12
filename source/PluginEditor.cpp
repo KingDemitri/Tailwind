@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HelpText.h"
 
 using namespace juce;
 
@@ -100,6 +101,7 @@ Knob::Knob(AudioProcessorValueTreeState& s, const String& id, const String& labe
     slider.getProperties().set("bipolar", bipolar);
     slider.setMouseDragSensitivity(220);
     att = std::make_unique<AudioProcessorValueTreeState::SliderAttachment>(s, id, slider);
+    slider.setTooltip(tfhelp::helpFor(id));
     slider.setColour(Slider::textBoxOutlineColourId, Colours::transparentBlack);
     slider.setColour(Slider::textBoxBackgroundColourId, Colours::transparentBlack);
     if (auto* p = s.getParameter(id)) {
@@ -139,6 +141,7 @@ void Knob::resized()
 ChoiceBox::ChoiceBox(AudioProcessorValueTreeState& s, const String& id, const String& label)
 {
     att = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment>(s, id, box);
+    box.setTooltip(tfhelp::helpFor(id));
     if (auto* p = dynamic_cast<AudioParameterChoice*>(s.getParameter(id))) {
         box.addItemList(p->choices, 1);
         box.setSelectedItemIndex(p->getIndex(), dontSendNotification);
@@ -160,6 +163,7 @@ Toggle::Toggle(AudioProcessorValueTreeState& s, const String& id, const String& 
 {
     button.setButtonText(label);
     att = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment>(s, id, button);
+    button.setTooltip(tfhelp::helpFor(id));
     addAndMakeVisible(button);
 }
 
@@ -1027,11 +1031,14 @@ PresetBar::PresetBar(TailformProcessor& p) : proc(p)
     saveBtn.onClick = [this] { saveAs(); };
     initBtn.onClick = [this] { proc.initPreset(); };
     varyBtn.onClick = [this] { proc.varySound(ModifierKeys::currentModifiers.isShiftDown() ? 2.0f : 1.0f); tick(); };
+    helpBtn.setClickingTogglesState(true);
+    helpBtn.setTooltip("Help: hover over any control to see what it does. Click again to turn the tips off");
+    helpBtn.onClick = [this] { TailformSettings::set("helpTips", helpBtn.getToggleState()); setHelp(helpBtn.getToggleState()); };
     varyBtn.setTooltip("A close variation of this sound: same notes, same loudness. Shift-click for a bigger step, undo to go back");
     undoBtn.onClick = [this] { proc.undo(); tick(); };
     redoBtn.onClick = [this] { proc.redo(); tick(); };
     undoBtn.setTooltip("Undo (Ctrl+Z)"); redoBtn.setTooltip("Redo (Ctrl+Shift+Z)");
-    for (auto* b : { (Button*)&prev, (Button*)&next, (Button*)&nameBtn, (Button*)&saveBtn, (Button*)&initBtn, (Button*)&varyBtn, (Button*)&undoBtn, (Button*)&redoBtn })
+    for (auto* b : { (Button*)&prev, (Button*)&next, (Button*)&nameBtn, (Button*)&saveBtn, (Button*)&initBtn, (Button*)&varyBtn, (Button*)&helpBtn, (Button*)&undoBtn, (Button*)&redoBtn })
         addAndMakeVisible(*b);
     refresh();
     tick();
@@ -1195,10 +1202,19 @@ void PresetBar::resized()
     mid.removeFromRight(6);
     next.setBounds(mid.removeFromRight(36));
     nameBtn.setBounds(mid.reduced(6, 0));
-    auto right = r.removeFromRight(190).reduced(12, 0);
-    initBtn.setBounds(right.removeFromRight(76));
-    right.removeFromRight(8);
-    saveBtn.setBounds(right.removeFromRight(76));
+    auto right = r.removeFromRight(204).reduced(10, 0);
+    initBtn.setBounds(right.removeFromRight(66));
+    right.removeFromRight(6);
+    saveBtn.setBounds(right.removeFromRight(66));
+    right.removeFromRight(6);
+    helpBtn.setBounds(right.removeFromRight(40));
+}
+
+void PresetBar::setHelp(bool on)
+{
+    helpBtn.setToggleState(on, dontSendNotification);
+    if (on && tips == nullptr) tips = std::make_unique<TooltipWindow>(getTopLevelComponent(), 450);
+    if (! on) tips.reset();
 }
 
 // ============================================================ preset browser
@@ -1895,6 +1911,7 @@ TailformEditor::TailformEditor(TailformProcessor& p)
     content.addMouseListener(&activitySpy, true);
     seenPresetLoads = proc.presetLoads.load();
     setWantsKeyboardFocus(true);
+    presetBar.setHelp(TailformSettings::helpTips()); // hover tips, on until the ? button turns them off
     startTimerHz(30);
 }
 

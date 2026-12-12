@@ -1,6 +1,7 @@
 // Headless test: drives the real processor + editor without a DAW.
 #include "../source/PluginProcessor.h"
 #include "../source/PluginEditor.h"
+#include "../source/HelpText.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <chrono>
 #include <thread>
@@ -550,6 +551,17 @@ int main(int argc, char** argv)
         TailformProcessor w; w.setStateInformation(st.getData(), (int)st.getSize());
         std::printf("midi learn: CC21 -> macro 2 at %.2f; restored link CC%d\n", mv, w.macroCCFor(1));
         CHECK(v.macroCCFor(1) == 21 && std::abs(mv - 100.0f / 127.0f) < 0.01f && w.macroCCFor(1) == 21 && w.macroCCFor(0) == -1, "macro MIDI learn failed");
+    }
+
+    // 27) every control on every page has a help tip
+    {
+        TailformProcessor hp;
+        int missing = 0; juce::StringArray miss;
+        for (auto* prm : hp.getParameters())
+            if (auto* wp = dynamic_cast<juce::AudioProcessorParameterWithID*>(prm))
+                if (tfhelp::helpFor(wp->paramID).isEmpty()) { ++missing; miss.add(wp->paramID); }
+        std::printf("help tips: %d parameters without one %s\n", missing, miss.joinIntoString(" ").toRawUTF8());
+        CHECK(missing == 0, "some controls have no help tip");
     }
 
     // 16) undo / redo: knobs, curves, presets, a custom table, and the history cap
