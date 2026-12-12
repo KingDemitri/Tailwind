@@ -100,14 +100,14 @@ enum class ModWheelDest { Morph = 0, Filter, Grit, PitchDrop, Scene, Off, Macro1
 enum MacroDest { MD_None = 0, MD_Morph, MD_GritAmount, MD_Bite, MD_GritTone, MD_GritMix, MD_FilterOffset, MD_FilterQ, MD_CombFb,
                  MD_Detune, MD_Width, MD_BodyLevel, MD_TexLevel, MD_TexShift, MD_Scene, MD_Grit2Drive, MD_AmpGain, MD_NoiseLevel,
                  MD_PhaserMix, MD_ChorusMix, MD_DelayMix, MD_SpaceMix, MD_SubLevel, MD_Pitch, MD_MotionSpeed, MD_Accent, MD_QuickCutoff,
-                 MD_OscBLevel, MD_OscBMorph, MD_OscBMod, MD_WarpA, MD_WarpB, MD_AmpDecay, MD_PunchTime, MD_Punch,
+                 MD_OscBLevel, MD_OscBMorph, MD_OscBMod, MD_WarpA, MD_WarpB, MD_AmpDecay, MD_PunchTime, MD_Punch, MD_Wobble,
                  MD_Count };
 inline const char* macroDestName(int d)
 {
     static const char* n[MD_Count] = { "-", "Morph", "Grit Amount", "Bite", "Grit Tone", "Grit Mix", "Filter Offset", "Filter Q", "Comb FB",
         "Detune", "Width", "Body Level", "Texture Level", "Texture Shift", "Scene", "Grit 2 Drive", "Amp Gain", "Noise Level",
         "Phaser Mix", "Chorus Mix", "Delay Mix", "Space Mix", "Sub Level", "Pitch", "Motion Speed", "Accent", "Quick Cutoff",
-        "Osc B Level", "Osc B Morph", "Osc B Mod", "Warp A", "Warp B", "Amp Decay", "Punch Time", "Punch" };
+        "Osc B Level", "Osc B Morph", "Osc B Mod", "Warp A", "Warp B", "Amp Decay", "Punch Time", "Punch", "Wobble" };
     return n[std::clamp(d, 0, MD_Count - 1)];
 }
 constexpr int NumMacros = 4, MacroSlots = 3;
@@ -830,6 +830,7 @@ private:
         add(SF_Grit2Drive, 1.5f * macroOff[MD_Grit2Drive], 0.0f, 1.5f);
         add(SF_OscBLevel, macroOff[MD_OscBLevel], 0.0f, 1.0f); add(SF_OscBMorph, macroOff[MD_OscBMorph], 0.0f, 1.0f);
         add(SF_OscBMod, macroOff[MD_OscBMod], 0.0f, 1.0f); add(SF_WarpA, macroOff[MD_WarpA], 0.0f, 1.0f); add(SF_WarpB, macroOff[MD_WarpB], 0.0f, 1.0f);
+        add(SF_MotionWobble, 2.0f * macroOff[MD_Wobble], 0.0f, 4.0f); // the scene's beat-locked filter wobble, up to 2 octaves deep
     }
 
     // acid: a four-pole ladder that saturates inside its feedback loop. Resonance thins the bass and squelches;

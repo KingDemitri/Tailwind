@@ -1229,6 +1229,44 @@ inline std::vector<FactoryPreset> factoryPresets()
             if (! p.gritBands) { p.gritBands = true; p.gritXover = 2500; p.gritMidDrive = 1.0f; p.gritHighDrive = 0.45f; p.gritHighMix = 0.7f; }
             if (c == "NEURO" || c == "GRIT & INDUSTRIAL") { p.gritHighDrive = 0.8f; p.gritHighMix = 0.85f; } // these want the fizz
         }
+        // NEURO, measured against neurofunk references (Sonar loop, Black Octopus Machinery 4): theirs keep the sub mono
+        // and on top, with everything from 300 Hz to 20 kHz sitting in a flat band 11-18 dB under it, bright and wide up top,
+        // and the brightness moving with the filter. Ours were 8-25 dB too dark above 2 kHz because the filter came after
+        // the grit: the grit now also runs after the filter (so the highs move with it), the top gets a shelf, the lows go mono.
+        {
+            const auto neuroPost = chainWith({ BlkFilter, BlkGritA, BlkGritB, BlkEnv, BlkAmp, BlkPhaser, BlkChorus, BlkDelay, BlkSpace });
+            for (auto& fp : v) {
+                if (fp.category != "NEURO") continue;
+                auto& p = fp.p;
+                if (std::abs(p.fx.eqHighGain) < 0.01f) { p.fx.eqHighGain = 8.0f; p.fx.eqHighFreq = 3000.0f; }
+                p.monoBelow = std::max(p.monoBelow, 250.0f); p.gritHighDrive = std::max(p.gritHighDrive, 1.1f);
+                if (fp.name == "Neuro Roller" || fp.name == "Neuro Talk" || fp.name == "Neuro Rip") {
+                    p.chain = neuroPost; p.blockOn[BlkGritB] = true;
+                    p.grit2Type = GritType::OdSilicon; p.grit2Drive = 0.6f; p.grit2Tone = 0.6f; p.grit2Mix = 0.8f;
+                }
+                // movement, re-shaped: the old loops ran one even up-down every 1/16 to 1/2 beat for as long as a note was held,
+                // which reads as mechanical. In the references the tone jumps in uneven steps of an 1/8 or so and differs
+                // note to note, so the loops are now two beats long, uneven, and start over with each note. The fast wobble
+                // moved to the mod wheel (macro 1 = Wobble: a 1/16 filter wobble, none at rest)
+                auto loopLane = [](Lane l) { l.loop = true; l.sync = true; l.freeRun = false; return l; };
+                if (fp.name == "Neuro Rip") {
+                    p.morph = loopLane(Lane{ {0, 0.3f}, {0.25f, 0.3f}, {0.75f, 0.8f, -2}, {1.25f, 0.5f}, {1.75f, 0.85f, -1}, {2.25f, 0.3f, 2} }); p.morph.loopStart = 1;
+                    p.filterHz = loopLane(Lane{ {0, 500}, {0.5f, 1800, -1}, {0.75f, 700}, {1.25f, 2600, -1}, {1.5f, 900, 1}, {2.0f, 500} });
+                } else if (fp.name == "Neuro Talk") {
+                    p.morph = loopLane(Lane{ {0, 0.15f}, {0.5f, 0.85f, -1}, {0.75f, 0.35f}, {1.0f, 0.6f}, {1.5f, 0.9f, -1}, {2.0f, 0.15f, 1} });
+                    p.filterHz = loopLane(Lane{ {0, 500}, {0.5f, 1400, -1}, {0.75f, 700}, {1.0f, 1000}, {1.5f, 1600, -1}, {2.0f, 500, 1} });
+                } else if (fp.name == "Neuro Roller") {
+                    p.filterHz = loopLane(Lane{ {0, 300}, {0.5f, 1800, -1}, {1.0f, 600, 1}, {1.25f, 2400, -1}, {1.5f, 900}, {2.0f, 300, 1} });
+                } else if (fp.name == "Neuro Fuzz Cab") {
+                    p.morph = loopLane(Lane{ {0, 0.3f}, {0.5f, 0.75f, -2}, {1.0f, 0.45f}, {1.5f, 0.85f, -1}, {2.0f, 0.3f, 2} });
+                    p.filterHz = loopLane(Lane{ {0, 500}, {0.75f, 2000, -1}, {1.0f, 800}, {1.5f, 1600}, {2.0f, 500, 1} });
+                }
+                p.macroSlots[0] = { { { MD_Wobble, 1.0f }, { MD_None, 1.0f }, { MD_None, 1.0f } } };
+                p.macro[0] = 0.0f; p.wheelDest = ModWheelDest::Macro1; p.motionRate = 2; // 1/16
+                for (int k = 1; k < p.sceneCount; ++k) p.scenes[(size_t)k][SF_MotionRate] = 2.0f;
+                p.scenes[0] = patchFromParams(p);
+            }
+        }
         // the 80s basses were analog monosynths: their low-pass becomes the warm ladder (saturating, softening resonance)
         for (auto& fp : v) if (fp.category == "80s" && (fp.p.filterMode == FilterMode::LowPass24 || fp.p.filterMode == FilterMode::LowPass12)) fp.p.filterMode = FilterMode::Ladder;
         // low-end width matched per reference track (side level in the 20-120 Hz bands): Silk Road Assassins and Lilac.exe
