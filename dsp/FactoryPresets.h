@@ -1218,6 +1218,17 @@ inline std::vector<FactoryPreset> factoryPresets()
             }
             if (changed) p.outGain *= has(c, { "HYPERPOP", "TEXTURE" }) ? 0.6f : 0.7f; // OSC B and the denser bands add level
         }
+        // low-end width matched per reference track (side level in the 20-120 Hz bands): Silk Road Assassins and Lilac.exe
+        // are wide right down to the bottom (side -2..-8 dB), so there the stacks carry the lows instead of a centred sub;
+        // Sorza and Slick are part-wide (-15 dB); the airy wave tracks are mono below ~60 Hz
+        for (auto& fp : v) {
+            struct W { const char* n; float mono, lowCut, subScale; };
+            static const W ws[] = { { "Ruin Phase", 0, 25, 0.45f }, { "Ruin Gate", 0, 25, 0.45f }, { "Vessel Triplets", 50, 30, 0.7f },
+                                    { "Ruin Reese", 0, 25, 0.5f }, { "Lilac Glide", 0, 25, 0.35f }, { "Phantom Bed", 0, 30, 0.5f },
+                                    { "Phantom Talk", 0, 30, 0.5f }, { "Phantom Swoop", 0, 30, 0.5f },
+                                    { "Air Wave", 60, 40, 1.0f }, { "Sea Neuro", 40, 35, 0.7f }, { "Divine Grime", 110, 35, 0.8f } };
+            for (auto& w : ws) if (fp.name == w.n) { fp.p.monoBelow = w.mono; fp.p.toneLowCut = w.lowCut; fp.p.subLevel *= w.subScale; }
+        }
         // a few that still peak over 0 dB on a hard-played phrase
         for (auto& fp : v) {
             static const std::pair<const char*, float> trims[] = { { "Round Robin Rider", 0.8f }, { "Foundry", 0.9f }, { "Koan Morph", 0.9f },
