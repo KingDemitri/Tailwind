@@ -1022,11 +1022,13 @@ inline float measureSceneLevel(const Params& base, const ScenePatch& scene, floa
 }
 
 // RMS of the whole voice minus the sub/click/glue (used to balance the texture against the body)
-inline float measureVoiceRms(Params p, float sr = 48000.0f, const EngineAssets& assets = {}, float seconds = 0.6f)
+// keepFx: measure what is heard (room, chorus, saturation as set), for balancing one layer against another;
+// otherwise just the voice, for matching scenes
+inline float measureVoiceRms(Params p, float sr = 48000.0f, const EngineAssets& assets = {}, float seconds = 0.6f, bool keepFx = false)
 {
     p.sceneCount = 1; p.subLevel = 0; p.click = 0; p.glue = 0; p.monoBelow = 0; p.outGain = 1; p.transOn = false;
     p.attack = 0.001f; p.sustain = 1; p.decay = 1;
-    p.fx.spaceMix = 0; p.fx.chorusMix = 0; p.fx.phaserMode = PhaserMode::Off; // measure the voice, not the room
+    if (! keepFx) { p.fx.spaceMix = 0; p.fx.chorusMix = 0; p.fx.phaserMode = PhaserMode::Off; } // measure the voice, not the room
     Engine e; giveAssets(e, assets); e.p = p; e.prepare(sr); e.setTransport(120.0, false, 0.0); e.noteOn(36, 1.0f);
     const int total = (int)(seconds * sr), from = (int)(0.1f * sr);
     std::array<float, 256> l {}, r {};
